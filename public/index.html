@@ -31,6 +31,7 @@
     </div>
     <div class="header-actions">
       <span id="net" role="status" data-state="connecting"><i class="dot" aria-hidden="true"></i><span class="net-text">Connecting…</span></span>
+      <span id="user-chip" class="user-chip" hidden><i id="user-init" aria-hidden="true"></i><span id="user-name"></span><em id="user-role" hidden></em></span>
       <button id="account" type="button">Log in</button>
     </div>
   </header>
@@ -233,10 +234,14 @@
         <h2 id="login-title">Join the match</h2>
         <button type="button" id="close" class="icon-btn" aria-label="Close dialog">✕</button>
       </div>
-      <p class="muted small-note">Log in or create a free fan account to predict overs, chat, and ask the Match bot.</p>
-      <label class="field-label">
-        <span>Name <em>(new fans only)</em></span>
-        <input name="name" placeholder="Your display name" autocomplete="nickname">
+      <div class="row auth-tabs" role="tablist" aria-label="Account mode">
+        <button type="button" id="tab-login" role="tab" aria-selected="true" class="on">Log in</button>
+        <button type="button" id="tab-signup" role="tab" aria-selected="false">Sign up</button>
+      </div>
+      <p id="auth-sub" class="muted small-note">Log in to predict overs, chat, and ask the Match bot.</p>
+      <label class="field-label" id="name-field" hidden>
+        <span>Display name</span>
+        <input id="name-input" name="name" placeholder="Your name on the leaderboard" autocomplete="nickname">
       </label>
       <label class="field-label">
         <span>Email</span>
@@ -248,12 +253,12 @@
       </label>
       <p id="lerr" role="alert"></p>
       <div class="row dialog-actions">
-        <button type="submit" value="login" class="primary">Log in</button>
-        <button type="submit" value="signup">Sign up</button>
+        <button type="submit" id="lsubmit" class="primary">Log in</button>
       </div>
     </form>
   </dialog>
 
+  <div id="toast" role="status" aria-live="polite" hidden></div>
   <div id="fx" aria-hidden="true"></div>
   <script src="/app.js"></script>
 </body>

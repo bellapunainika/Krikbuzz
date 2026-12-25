@@ -2,7 +2,7 @@ const $ = s => document.querySelector(s), api = '/api/matches/demo';
 const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls || '' });
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let balls = read('balls', []), session = read('session', null), last = 0, ws, audio, soundOn = false, points = null, opened = 0;
-let side = 0, highlightedPlayer = null, drawTimer = null;
+let side = 0, highlightedPlayer = null, drawTimer = null, reconnectTimer = null, toastTimer = null, authMode = 'login';
 
 const SQUAD = [
   ['Rohit Sharma', 'Shubman Gill', 'Virat Kohli', 'Shreyas Iyer', 'KL Rahul', 'Suryakumar Yadav', 'Ravindra Jadeja', 'Mohammed Shami', 'Jasprit Bumrah', 'Kuldeep Yadav', 'Mohammed Siraj'],
@@ -19,14 +19,32 @@ const initials = name => {
 
 const avatarHue = name => [...String(name)].reduce((s, c) => s + c.charCodeAt(0) * 11, 0) % 360;
 
+function toast(message, kind = 'ok') {
+  const t = $('#toast');
+  if (!t) return;
+  t.textContent = message;
+  t.dataset.kind = kind;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
 async function call(url, body) {
-  const r = await fetch(url, body ? {
-    method: 'POST',
-    body: JSON.stringify(body),
-    headers: { 'content-type': 'application/json', ...(session && { authorization: `Bearer ${session.token}` }) },
-  } : {});
-  const data = await r.json();
-  if (r.status === 401 && session) { session = null; localStorage.removeItem('session'); account(); }
+  const r = await fetch(url, {
+    signal: AbortSignal.timeout(12_000),
+    ...(body ? {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(session && { authorization: `Bearer ${session.token}` }) },
+    } : {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && session) {
+    session = null;
+    localStorage.removeItem('session');
+    account();
+    toast('Session expired — please log in again.', 'err');
+  }
   if (!r.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
@@ -394,6 +412,12 @@ function summary(m) {
 }
 
 async function connect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    ws.onclose = null;
+    ws.close();
+  }
   const reconnect = last > 0;
   if (reconnect) {
     try {
@@ -405,17 +429,26 @@ async function connect() {
       }
     } catch {}
   }
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?matchId=demo${reconnect ? '&since=' + last : ''}`);
-  ws.onopen = () => {
+  const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?matchId=demo${reconnect ? '&since=' + last : ''}`);
+  ws = sock;
+  sock.onopen = () => {
+    if (ws !== sock) return;
     opened = Date.now();
     setNet('live', 'Live');
     if (!reconnect) balls = [];
   };
-  ws.onclose = () => {
-    setNet('offline', 'Offline · saved score');
-    setTimeout(connect, 2000);
+  sock.onerror = () => {
+    if (ws !== sock) return;
+    setNet('offline', 'Reconnecting…');
   };
-  ws.onmessage = e => {
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    setNet('offline', 'Offline · saved score');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 2000);
+  };
+  sock.onmessage = e => {
+    if (ws !== sock) return;
     const m = JSON.parse(e.data);
     if (m.type === 'ball') {
       if (m.seq <= last) return;
@@ -434,6 +467,9 @@ async function connect() {
     else if (m.type === 'summary') summary(m);
   };
 }
+
+window.addEventListener('online', () => connect());
+window.addEventListener('offline', () => setNet('offline', 'Offline · saved score'));
 
 async function pulse() {
   const { overs } = await call(api + '/pulse');
@@ -465,14 +501,48 @@ async function pulse() {
   }));
 }
 
+function setAuthMode(mode) {
+  authMode = mode;
+  const isSignup = mode === 'signup';
+  $('#tab-login').classList.toggle('on', !isSignup);
+  $('#tab-signup').classList.toggle('on', isSignup);
+  $('#tab-login').setAttribute('aria-selected', String(!isSignup));
+  $('#tab-signup').setAttribute('aria-selected', String(isSignup));
+  $('#name-field').hidden = !isSignup;
+  $('#name-input').required = isSignup;
+  $('#auth-sub').textContent = isSignup
+    ? 'Create a free fan account to appear on the leaderboard and join chat.'
+    : 'Log in to predict overs, chat, and ask the Match bot.';
+  $('#lsubmit').textContent = isSignup ? 'Create account' : 'Log in';
+  $('#lerr').textContent = '';
+}
+
 function account() {
   const btn = $('#account');
-  btn.textContent = session ? `${session.user.name} · Log out` : 'Log in';
+  const chip = $('#user-chip');
+  if (session?.user) {
+    chip.hidden = false;
+    $('#user-init').textContent = initials(session.user.name);
+    $('#user-name').textContent = session.user.name;
+    const roleEl = $('#user-role');
+    if (session.user.role === 'admin') {
+      roleEl.textContent = 'Admin';
+      roleEl.hidden = false;
+    } else {
+      roleEl.hidden = true;
+    }
+    btn.textContent = 'Log out';
+    btn.classList.add('logout-btn');
+  } else {
+    chip.hidden = true;
+    btn.textContent = 'Log in';
+    btn.classList.remove('logout-btn');
+  }
 }
 
 const need = () => {
   if (session) return true;
-  $('#lerr').textContent = '';
+  setAuthMode('login');
   $('#login').showModal();
   return false;
 };
@@ -496,29 +566,42 @@ $('#sound').onclick = e => {
 
 $('#account').onclick = () => {
   if (session) {
+    const prevName = session.user?.name || 'fan';
     session = null;
     localStorage.removeItem('session');
     account();
     board().catch(() => {});
+    toast(`Logged out ${prevName}.`);
   } else need();
 };
 
+$('#tab-login').onclick = () => setAuthMode('login');
+$('#tab-signup').onclick = () => setAuthMode('signup');
 $('#close').onclick = () => { $('#lerr').textContent = ''; $('#login').close(); };
 $('#login').addEventListener('close', () => { $('#lerr').textContent = ''; });
+$('#login').addEventListener('click', e => { if (e.target === $('#login')) $('#login').close(); });
 
 $('#lform').onsubmit = async e => {
   e.preventDefault();
   $('#lerr').textContent = '';
+  const submitBtn = $('#lsubmit');
+  submitBtn.disabled = true;
+  submitBtn.textContent = authMode === 'signup' ? 'Creating account…' : 'Logging in…';
   try {
-    const mode = e.submitter?.value || 'login';
-    session = await call('/api/auth/' + mode, Object.fromEntries(new FormData(e.target)));
+    const payload = Object.fromEntries(new FormData(e.target));
+    if (authMode === 'login') delete payload.name;
+    session = await call('/api/auth/' + authMode, payload);
     localStorage.setItem('session', JSON.stringify(session));
     e.target.reset();
     $('#login').close();
     account();
     board().catch(() => {});
+    toast(authMode === 'signup' ? `Welcome, ${session.user.name}!` : `Signed in as ${session.user.name}.`);
   } catch (err) {
     $('#lerr').textContent = err.message;
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = authMode === 'signup' ? 'Create account' : 'Log in';
   }
 };
 
@@ -526,14 +609,19 @@ document.querySelectorAll('[data-b]').forEach(btn => btn.onclick = async () => {
   if (!need()) return;
   const { innings, over } = $('#open').dataset;
   if (!innings || !over) { $('#pmsg').textContent = 'Still loading next over…'; return; }
+  const allBtns = document.querySelectorAll('[data-b]');
+  allBtns.forEach(x => { x.disabled = true; });
+  $('#pmsg').textContent = 'Locking in your prediction…';
   try {
     await call(api + '/predictions', { innings: +innings, over: +over, bucket: btn.dataset.b });
-    document.querySelectorAll('[data-b]').forEach(x => x.classList.remove('picked'));
+    allBtns.forEach(x => x.classList.remove('picked'));
     btn.classList.add('picked');
     $('#pmsg').textContent = `Locked in: ${btn.dataset.b} runs for over ${over}.`;
     tone(800);
   } catch (e) {
     $('#pmsg').textContent = e.message;
+  } finally {
+    allBtns.forEach(x => { x.disabled = false; });
   }
 });
 
@@ -551,7 +639,15 @@ async function send(text) {
 $('#cform').onsubmit = async e => {
   e.preventDefault();
   const i = e.target.querySelector('input');
-  if (await send(i.value)) i.value = '';
+  const btn = e.target.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  try {
+    if (await send(i.value)) i.value = '';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Send';
+  }
 };
 document.querySelectorAll('.emoji').forEach(x => x.onclick = () => { burst([x.textContent], 8); send(x.textContent); });
 
@@ -567,8 +663,11 @@ $('#qform').onsubmit = async e => {
   e.preventDefault();
   if (!need()) return;
   const input = $('#qform input');
+  const sendBtn = $('#qform button[type="submit"]');
   const question = input.value;
   input.value = '';
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Thinking…';
   bubble(question, true);
   const reply = bubble('Checking the scorebook…');
   try {
@@ -584,8 +683,11 @@ $('#qform').onsubmit = async e => {
     }
   } catch (err) {
     reply.textContent = err.message;
+  } finally {
+    sendBtn.disabled = false;
+    sendBtn.textContent = 'Send';
+    spoken = false;
   }
-  spoken = false;
 };
 
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
