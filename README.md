@@ -24,7 +24,7 @@ Krikbuzz Live runs a single always-live, continuously looping T20 rematch betwee
 - **Match Pulse (`Pulse` tab):** Interactive momentum bar chart plotting `runs - 6 * wickets - 7` per over around a central midline (green above = batting surge, red below = wicket swing). Tap any bar for a grounded AI/fact explanation and that over's deliveries.
 - **Match History (`History` tab):** Lists recent simulated matches (including the live one) with expandable and collapsible per-innings batting breakdowns.
 - **Auth & Roles (`Log in` / `Sign up` / `Log out`):** Dedicated tabbed dialog separating Log in and Sign up modes, signed-in user chip with role badge, explicit `Log out` button, toast feedback, loading/disabled states to prevent stuck forms, 5-attempt login lockout (`429`), and server-enforced `fan`/`admin` roles.
-- **Reconnect Replay & Offline PWA:** Clients remember their last `seq`, reconnect automatically with `?since=<last>`, display a **"What you missed"** summary banner, and replay missed balls in order without gaps or duplicates. Service worker `sw.js` (`v2`) + `manifest.json` + `localStorage` keep the app shell and latest scorecard readable offline.
+- **Reconnect Replay & Offline PWA:** Clients remember their last `seq`, reconnect automatically with `?since=<last>`, display a **"What you missed"** summary banner, and replay missed balls in order without gaps or duplicates. Service worker `sw.js` (`v3`) + `manifest.json` + `localStorage` keep the app shell (including local GSAP and `canvas-confetti` bundles) and latest scorecard readable offline.
 - **Wicket Push Alerts:** Optional Web Push notifications (`VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`) triggered on wickets for subscribed fans via **Balls → Wicket alerts**.
 
 ## Quick start (Node 20+)
@@ -92,7 +92,7 @@ npx tsx scripts/load.ts http://localhost:3000   # 50 concurrent WebSocket client
 | **G1** Multi-instance Redis pub/sub | Implemented | Leader lock + channel fan-out in `server/app.ts` (**not yet verified across 2 live instances**) |
 | **G2** AI innings summary & 3 highlights | Complete | Verified live on Render (3 highlights generated after innings 1) |
 | **Bonus** Wicket push alerts | Configured | VAPID public key verified live (`GET /api/push/key`) + service worker handler |
-| **Bonus** Offline PWA scorecard | Complete | `manifest.json`, `icon.svg`, network-first `sw.js` (`v2`), and `localStorage` score fallback |
+| **Bonus** Offline PWA scorecard | Complete | `manifest.json`, `icon.svg`, network-first `sw.js` (`v3`) caching local motion bundles, and `localStorage` score fallback |
 | **Bonus** Voice "Ask the match" & search | Complete | Web Speech API (`SpeechRecognition` + `speechSynthesis`) when browser supports it |
 
 
@@ -126,4 +126,9 @@ We keep an honest, commit-by-commit record of how AI tools were used during deve
 - **Login/logout clarity & anti-stuck UX:** Added dedicated `Log in` / `Sign up` modal tabs, clear signed-in user chip + role badge + distinct `Log out` button, toast feedback, disabled/loading button states with `finally` recovery, 12-second fetch timeouts, duplicate WebSocket cleanup, `online`/`offline` listeners, and `requestAnimationFrame` replay batching.
 - **Backend hardening:** Guarded `ws.send()` and replay sends with `ws.readyState === WebSocket.OPEN` so closing sockets cannot interrupt fan-out to other clients; added empty-body login validation (`400`); tightened AI commentary loop to 12s with an overlap guard and wider 20-ball window so fewer balls are skipped.
 - **Verification & tests:** Added `test/features.test.ts` (bringing suite from 2 → 7 passing tests covering `summarize()`, `grounded()`, `pulse()`, `ask()`, auth `400`/`401`/`429`, `404` match, locked `409` prediction, and multi-client WebSocket fan-out). Executed `scripts/load.ts` with 50 simultaneous WebSocket clients (50/50 delivery, 2–8 ms spread).
-- **Still unverified / next steps:** End-to-end browser Web Push notification receipt on a subscribed device, and 2-instance Redis pub/sub failover.
+- **Motion design upgrade & live simulator recovery:**
+  - Diagnosed why the live Render instance stalled at `seq 342` (`seq 343` already existed in Postgres, causing duplicate-key errors swallowed silently by `.catch(() => {})`) and added automatic Postgres state resync in `server/app.ts` `produce()` with error logging instead of silent swallowing.
+  - Installed `gsap` and `canvas-confetti` from npm and served their minified browser bundles from `public/vendor/` (no CDN scripts, keeping CSP `default-src 'self'` strict; `canvas-confetti` runs with `useWorker: false` so no `blob:` worker is needed).
+  - Built `public/motion.js` implementing all 9 broadcast animations with GPU-only `transform`/`opacity`, interruptible master timelines, zero animation during replay/history, and live `prefers-reduced-motion` support: kinetic `FOUR!`/`SIX!` callouts + confetti, shattering SVG stumps + red flash + batter slide-out on wickets, rolling score digits, bowler-to-batter delivery ball arc, over-tracker pop-ins, FLIP leaderboard sliding + counting points, staggered Pulse bar growth, smooth panel transitions + bot typing dots + live chat pop-ins, and breathing stadium floodlight glow + fine-pointer desktop card tilt.
+  - Fixed Web Push `applicationServerKey` conversion to `Uint8Array`, added `notificationclick` focus handling in `sw.js` (`v3`, caching `/motion.js` and `/vendor/*`), and routed `#vfind` voice errors to visible toast feedback.
+- **Still unverified / next steps:** End-to-end browser Web Push notification receipt on a subscribed device, live browser microphone permission capture, and 2-instance Redis pub/sub failover.
