@@ -106,16 +106,6 @@ seq 166: 50/50 clients, spread 4 ms
 seq 167: 50/50 clients, spread 4 ms
 ```
 
-### Verified 50-client local load test (`scripts/load.ts`)
-
-```text
-seq 1: 50/50 clients, spread 4 ms
-seq 2: 50/50 clients, spread 6 ms
-seq 3: 50/50 clients, spread 2 ms
-seq 4: 50/50 clients, spread 4 ms
-seq 5: 50/50 clients, spread 8 ms
-seq 6: 50/50 clients, spread 5 ms
-```
 
 ## Hosting note
 
