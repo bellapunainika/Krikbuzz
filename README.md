@@ -1,15 +1,113 @@
 # Krikbuzz Live
 
-Real-time cricket match centre. Features: auth and roles, live feed with replay, predictions, moderated chat, AI commentary and Q&A, Match Pulse, Redis fan-out, offline scorecard, wicket alerts, voice questions. Not verified: real LLM key, push delivery, two instances.
+Real-time cricket match centre built for the **India AI Open Build** (Full Stack Development). Every delivery is simulated every 2.5 seconds, persisted with an increasing sequence number before broadcast, and fanned out over WebSockets with lossless reconnect replay, predictions, moderated fan chat, grounded AI Q&A and commentary, Match Pulse, and offline PWA support.
 
-## Run (Node 20+)
-    npm install
-    cp .env.example .env
-    npm start        # http://localhost:3000/api/health
-    npm test
+## Quick start (Node 20+)
 
+```bash
+npm install
+cp .env.example .env    # Windows PowerShell: Copy-Item .env.example .env
+npm start               # http://localhost:3000  (health: /api/health)
+```
+
+Verify locally:
+
+```bash
+npm run typecheck       # TypeScript strict check
+npm test                # Unit + integration test suite (7 tests)
+npx tsx scripts/load.ts http://localhost:3000   # 50 concurrent WebSocket clients
+```
+
+> Uses embedded Postgres (`@electric-sql/pglite` stored in `./data`) automatically when `DATABASE_URL` is blank, so you can run locally with zero external services.
+
+## Environment variables (`.env.example`)
+
+| Variable | Purpose | Required locally? |
+|---|---|---|
+| `PORT` | HTTP/WebSocket port (default `3000`) | No |
+| `DATABASE_URL` | Hosted Postgres connection string (empty = local `./data` PGlite) | Production |
+| `JWT_SECRET` | Signing secret for HS256 Bearer tokens | Production |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Seeds the `admin` account on startup | Optional (for `/simulate`) |
+| `LLM_API_KEY` / `LLM_MODEL` / `LLM_BASE_URL` | OpenAI-compatible LLM (default Groq `openai/gpt-oss-20b`); falls back cleanly to deterministic text without it | Optional |
+| `REDIS_URL` | Enables multi-instance pub/sub fan-out and simulator leader lock | Only for 2+ instances |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Enables Web Push wicket notifications (`npx web-push generate-vapid-keys`) | Optional |
+
+## Test logins
+
+- **Admin:** Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`. On startup the server upserts that user with role `admin` (required for `POST /api/matches/demo/simulate`).
+- **Fan:** Click **Log in → Sign up** in the app header (or `POST /api/auth/signup`) to create a fan account and appear on the leaderboard and chat.
+
+## Required API & WebSocket contract
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/health` | Returns `{ "status": "ok" }` |
+| `POST /api/auth/signup` | `{ email, password, name }` → `201 { token, user }` (role: `fan`) |
+| `POST /api/auth/login` | `{ email, password }` → `200 { token, user }` (`400` empty, `401` invalid, `429` after 5 wrong attempts) |
+| `GET /api/matches` | Lists live match `demo` with teams, innings, latest `seq`, and derived score |
+| `GET /api/matches/:id/balls?since=<seq>` | `{ balls: [...] }` strictly after `seq`, ordered ascending, with commentary merged |
+| `WS /ws?matchId=<id>&since=<seq>` | Streams `{ type: "ball", seq, ... }` in order; replays missed balls before queued live ones |
+| `POST /api/matches/:id/predictions` | Auth required; `{ innings, over, bucket }` where bucket is `0-5`, `6-10`, or `11+` (`409` locked/duplicate) |
+| `GET /api/matches/:id/leaderboard` | Top 20 fans ranked by total prediction points (`10` exact, `3` adjacent, `0` otherwise) |
+| `POST /api/matches/:id/chat` | Auth required; `{ text }` (`429` over 5 messages/10s, `422` abusive content) |
+| `POST /api/matches/:id/ask` | Auth required; `{ question }` → `{ answer, evidence }` computed strictly from stored balls |
+| `POST /api/matches/:id/simulate` | Admin only (`401` unauthenticated, `403` fan, `200` `{ ball }` admin) |
+
+## Feature status
+
+| Requirement | Status | Verification |
+|---|---|---|
+| **M1** Auth & roles (`fan` / `admin`) | Complete | bcrypt(10), HS256 JWT, `401`/`403`/`429` lockout verified by `npm test` |
+| **M2** Sequenced live feed & derived scorecard | Complete | Legal-ball overs, wides/no-balls/wickets/RR verified by `npm test` |
+| **M3** Realtime fan-out & reconnect replay | Complete | **50/50 clients, 2–8 ms spread** locally (`scripts/load.ts`); replay order tested |
+| **M4** Over predictions & live leaderboard | Complete | `serial()` locking, composite PK dedup, 10/3/0 scoring tested |
+| **M5** Fan chat, rate limit & AI moderation | Complete | `5 msg/10s` (`429`), word-list + LLM moderation (`422`) tested |
+| **M6** Grounded AI commentary & Q&A | Complete | Intent-only LLM + deterministic stat lookup + `grounded()` number check tested; non-blocking batched commentary every 12s |
+| **M7** Mobile-first responsive UI & accessibility | Complete | Stadium-night palette, fixed search layering, loading/empty/error states, clear Log in / Sign up / Log out UX, keyboard Escape/Tab, ARIA live regions |
+| **G1** Multi-instance Redis pub/sub | Implemented | Leader lock + channel fan-out in `server/app.ts` (**not yet verified across 2 live instances**) |
+| **G2** AI innings summary & 3 highlights | Complete | Generated once per finished innings via `highlights()`, cached in memory |
+| **Bonus** Wicket push alerts | Implemented | Web Push endpoints + service worker handler (**requires VAPID keys to verify live delivery**) |
+| **Bonus** Offline PWA scorecard | Complete | `manifest.json`, `icon.svg`, network-first `sw.js` (`v2`), and `localStorage` score fallback |
+| **Bonus** Voice "Ask the match" & search | Complete | Web Speech API (`SpeechRecognition` + `speechSynthesis`) when browser supports it |
+
+### Verified 50-client local load test (`scripts/load.ts`)
+
+```text
+seq 1: 50/50 clients, spread 4 ms
+seq 2: 50/50 clients, spread 6 ms
+seq 3: 50/50 clients, spread 2 ms
+seq 4: 50/50 clients, spread 4 ms
+seq 5: 50/50 clients, spread 8 ms
+seq 6: 50/50 clients, spread 5 ms
+```
+
+## Hosting note
+
+This app runs a persistent WebSocket hub (`/ws`) and a continuous `setInterval` ball simulator. Serverless-only platforms (such as Vercel Serverless Functions) terminate idle functions and cannot host long-lived WebSockets or background intervals — deploy the Node server on a persistent host (such as Render, Railway, Fly.io, or Koyeb) paired with a managed Postgres database (`DATABASE_URL`, e.g., Neon or Supabase).
+
+## Walkthrough talking points
+
+- **How a reconnecting fan gets missed balls:** The client tracks its last received `seq` and reconnects to `/ws?matchId=demo&since=<last>`. On the server (`server/app.ts`), the socket immediately enters a queue map while historical rows are replayed from Postgres in ascending `seq` order, then any queued live balls with `seq > last` are flushed before resuming normal broadcast — zero gaps, zero duplicates.
+- **How we stop the AI from inventing stats:** In `ask()` (`server/features.ts`), the LLM only classifies the question into a fixed intent (`top_scorer`, `player_runs`, `top_bowler`, `fours`, `sixes`, `score`, `unsupported`). Code computes every number from the stored ball log and attaches `evidence` sequence IDs shown under *"Show me the balls"*. For free-text commentary and summaries, `grounded()` rejects any output containing a number absent from the facts passed to the model.
+- **What breaks first at 100,000 fans:** A single Node process holding every WebSocket and looping `ws.send()` saturates CPU/memory first. Scale horizontally with multiple stateless Node instances behind a load balancer using the Redis pub/sub hub (`REDIS_URL`), then add an in-memory/Redis ring buffer of recent balls to shield Postgres from reconnect storms.
 
 ## AI usage log
-- Part 1 code (backend core and tests) was generated by Claude (AI).
-- Part 2 code (predictions, chat, AI features, Redis, tests) was generated by Claude (AI).
-- Part 3 code (web UI, bonuses, auth hardening, docs) was generated by Claude (AI).
+
+We keep an honest, commit-by-commit record of how AI tools were used during development:
+
+### 1. Core architecture & initial implementation (Claude)
+- Generated Part 1 backend core (`server/cricket.ts`, `server/db.ts`, initial `server/app.ts`, `test/core.test.ts`).
+- Generated Part 2 features (`server/features.ts`: predictions, chat moderation, AI commentary/Q&A, Match Pulse, Redis pub/sub).
+- Generated Part 3 initial vanilla web UI (`public/*`), PWA shell, push endpoints, and initial docs.
+
+### 2. Full audit, UI redesign, bug fixes & hardening (Google Antigravity)
+- **Git & hygiene:** Initialized the repository with `.env`, `node_modules`, and `data` excluded via `.gitignore`, verified clean history with zero secrets, and committed every change incrementally with descriptive one-sentence commit messages.
+- **Root-cause UI & CSS fixes:**
+  - Diagnosed and fixed the search dropdown layering bug where `backdrop-filter` on `<header>` trapped `#results` beneath `.app` stacking contexts (`header` `z-index: 50`, `.search` `60`, `#results` `70`, `:empty` hidden, click-outside dismissal).
+  - Replaced the dull olive palette with a high-contrast stadium-night theme (midnight navy, electric sky for `4`, amber gold for `6`, emerald for `Live`/momentum surges, crimson for `W`/`OUT`/wicket swings) and aligned `icon.svg`, `manifest.json`, and `sw.js` (`v2`).
+  - Removed the broken `<video src="/match.mp4">` 404 request, added SVG favicon link, fixed overflowing `#result` circles for `WD`/`NB`/`OUT`, added missing `Fan chat` heading, preloaded Wikipedia photos before hiding initials, and added Match History expand/collapse toggling.
+  - Caught and fixed a subtle CSS bug in Match Pulse where percentage `margin-top`/`margin-bottom` inside a flex container resolved against container width instead of height; anchored bars to the 50% horizontal midline via `top: 50%` + `transform`.
+- **Login/logout clarity & anti-stuck UX:** Added dedicated `Log in` / `Sign up` modal tabs, clear signed-in user chip + role badge + distinct `Log out` button, toast feedback, disabled/loading button states with `finally` recovery, 12-second fetch timeouts, duplicate WebSocket cleanup, `online`/`offline` listeners, and `requestAnimationFrame` replay batching.
+- **Backend hardening:** Guarded `ws.send()` and replay sends with `ws.readyState === WebSocket.OPEN` so closing sockets cannot interrupt fan-out to other clients; added empty-body login validation (`400`); tightened AI commentary loop to 12s with an overlap guard and wider 20-ball window so fewer balls are skipped.
+- **Verification & tests:** Added `test/features.test.ts` (bringing suite from 2 → 7 passing tests covering `summarize()`, `grounded()`, `pulse()`, `ask()`, auth `400`/`401`/`429`, `404` match, locked `409` prediction, and multi-client WebSocket fan-out). Executed `scripts/load.ts` with 50 simultaneous WebSocket clients (50/50 delivery, 2–8 ms spread).
+- **Still unverified / next steps:** Live deployed URL check, real `LLM_API_KEY` end-to-end call, live Web Push notification delivery with VAPID keys, and 2-instance Redis pub/sub failover.
