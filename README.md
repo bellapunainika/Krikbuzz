@@ -4,6 +4,29 @@
 
 Real-time cricket match centre built for the **India AI Open Build** (Full Stack Development). Every delivery is simulated every 2.5 seconds, persisted with an increasing sequence number before broadcast, and fanned out over WebSockets with lossless reconnect replay, predictions, moderated fan chat, grounded AI Q&A and commentary, Match Pulse, and offline PWA support.
 
+## About the live demo match (`India vs Australia`)
+
+Krikbuzz Live runs a single always-live, continuously looping T20 rematch between **India** and **Australia** under match id `demo`, matching the problem statement specification (*"an always-live demo match with id `demo`, at least one ball every 3 seconds, looping forever"*). Focusing the demo on one clear two-team fixture keeps the scoreboard, predictions, commentary, and Match Pulse immediately easy for judges and fans to follow.
+
+- **Unofficial simulation:** Every run, extra (`wide` / `noball`), wicket (`bowled` / `caught` / `lbw`), over rotation, and innings transition is invented by `server/cricket.ts` and persisted in Postgres before broadcast. After innings 2 finishes (20 overs, 10 wickets, or target chased), a new match starts automatically.
+- **Ready for multiple matches:** Even though only `demo` runs today, the database table (`balls(match_id, seq, ...)`), REST routes (`/api/matches/:id/...`), and WebSocket stream (`/ws?matchId=<id>`) are already keyed by `match_id`.
+- **External images:** Player avatars and the stadium backdrop load from Wikipedia / Wikimedia Commons with stylized initials shown automatically if a photo is unavailable or still loading.
+
+## Features walkthrough
+
+- **Live Match Stage & Scoreboard (`Scores` tab):** Displays the active batter vs. bowler duel, color-coded last-ball badge (`4` sky, `6` gold, `OUT` crimson, `WD`/`NB` purple), current partnership at the crease, bowler figures, this over's ball strip, derived score/overs/run rate (counting legal balls only), and toggleable **India / Australia** batting scorecards with active batters highlighted.
+- **Player Search & Voice Search:** Instant search across both full squads (with optional microphone search via Web Speech API). The results dropdown floats above all layout layers, dismisses on outside click or `Esc`, and clicking any player jumps directly to their team's Scorecard and highlights their row.
+- **Ball-by-Ball Feed & AI Commentary (`Balls` tab):** Reverse-chronological delivery log with colored outcome badges and non-blocking AI commentary generated in 12-second background batches from ball facts only (with deterministic fallback text so the feed never stalls).
+- **Innings Summary & 3 Highlights:** Automatically generated and cached once innings 1 completes, displayed at the top of the **Balls** tab.
+- **Over Predictions & Leaderboard (`Predict` tab):** Signed-in fans pick `0-5`, `6-10`, or `11+` runs for the next unopened over. Predictions lock once the over begins, duplicates are prevented by a composite primary key (`409`), scores settle automatically (`10` exact, `3` adjacent bucket, `0` otherwise), and the live leaderboard updates over WebSocket.
+- **Match Bot — "Ask the match" (`Bot` tab):** Answers match questions (e.g., score, top scorer, a batter's runs, top bowler, fours, sixes) and supports voice questions + spoken replies. The LLM only classifies the intent while server code computes every stat from stored deliveries, attaches clickable **"Show me the balls"** evidence, and refuses unanswerable questions.
+- **Fan Chat & AI Moderation (`Chat` tab):** Real-time WebSocket chat with quick-reaction emoji buttons, `5 messages / 10 seconds` rate limiting (`429`), and dual-layer abuse moderation (fast word list + LLM check for English/Hindi/Hinglish) returning HTTP `422`.
+- **Match Pulse (`Pulse` tab):** Interactive momentum bar chart plotting `runs - 6 * wickets - 7` per over around a central midline (green above = batting surge, red below = wicket swing). Tap any bar for a grounded AI/fact explanation and that over's deliveries.
+- **Match History (`History` tab):** Lists recent simulated matches (including the live one) with expandable and collapsible per-innings batting breakdowns.
+- **Auth & Roles (`Log in` / `Sign up` / `Log out`):** Dedicated tabbed dialog separating Log in and Sign up modes, signed-in user chip with role badge, explicit `Log out` button, toast feedback, loading/disabled states to prevent stuck forms, 5-attempt login lockout (`429`), and server-enforced `fan`/`admin` roles.
+- **Reconnect Replay & Offline PWA:** Clients remember their last `seq`, reconnect automatically with `?since=<last>`, display a **"What you missed"** summary banner, and replay missed balls in order without gaps or duplicates. Service worker `sw.js` (`v2`) + `manifest.json` + `localStorage` keep the app shell and latest scorecard readable offline.
+- **Wicket Push Alerts:** Optional Web Push notifications (`VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`) triggered on wickets for subscribed fans via **Balls → Wicket alerts**.
+
 ## Quick start (Node 20+)
 
 ```bash
