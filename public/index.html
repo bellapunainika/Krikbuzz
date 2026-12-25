@@ -1,22 +1,260 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Krikbuzz Live</title><link rel="manifest" href="/manifest.json"><link rel="stylesheet" href="/style.css"></head><body>
-<header class="glass"><b>Krikbuzz</b><div class="search"><input id="find" type="search" aria-label="Search players" placeholder="Search players"><button id="vfind" aria-label="Search by voice">🎙</button><ul id="results" aria-live="polite"></ul></div><span id="net" role="status">Connecting…</span><button id="account">Log in</button></header>
-<div class="app"><nav class="glass" aria-label="Sections"><button data-tab="sheet" aria-label="Scores" title="Scores" aria-current="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10H3z"/></svg></button><button data-tab="feed" aria-label="Balls" title="Balls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM8 3l4 3 4-3"/></svg></button><button data-tab="predict" aria-label="Predict" title="Predict"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 5a4 4 0 100 8 4 4 0 000-8z"/></svg></button><button data-tab="bot" aria-label="Match bot" title="Match bot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14v11H5zM12 8V4M9 13h.01M15 13h.01"/></svg></button><button data-tab="chat" aria-label="Fan chat" title="Fan chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></button><button data-tab="pulse" aria-label="Pulse" title="Pulse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l3-8 4 15 3-7h4"/></svg></button><button data-tab="history" aria-label="History" title="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v17H5zM9 9h6M9 13h6"/></svg></button></nav>
-<main><div id="stage"><video id="clip" src="/match.mp4" muted autoplay loop playsinline hidden></video>
-<div class="top"><span class="chip">IND vs AUS · Simulated rematch</span><button id="sound" class="chip" aria-pressed="false">Sound off</button></div>
-<div class="duel"><figure><div id="striker" class="face"></div><figcaption>Batting</figcaption></figure><strong id="result">–</strong><figure><div id="attack" class="face"></div><figcaption>Bowling</figcaption></figure></div>
-<p id="say" aria-live="polite">Waiting for the next ball.</p></div>
-<div class="trio"><div id="crease" class="glass"></div><div id="board" class="glass"><p id="team">Loading match…</p><h1 id="score">–</h1><p id="rate"></p></div><div class="glass"><div id="bowler">Bowler</div><div class="balls6"><div id="over" aria-label="This over"></div><div id="dots" aria-hidden="true"></div></div></div></div>
-<div id="missed" class="glass" role="status" hidden></div></main>
-<aside class="glass">
-<section id="sheet"><h2>SCOREBOARD</h2><div class="row"><button id="t1">India</button><button id="t2">Australia</button></div><table><thead><tr><th>Batting</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody id="card"></tbody></table></section>
-<section id="feed" hidden><h2>Ball by ball</h2><p id="summary" hidden></p><ul id="balls"><li>No balls yet.</li></ul><button id="alerts">Get wicket alerts</button></section>
-<section id="predict" hidden><h2 id="open">Next over</h2><div class="row"><button data-b="0-5">0-5<small>runs</small></button><button data-b="6-10">6-10<small>runs</small></button><button data-b="11+">11+<small>runs</small></button></div><p id="pmsg" role="status">10 points if right, 3 if one bucket away.</p><h2>Leaderboard</h2><ol id="leaders"></ol></section>
-<section id="bot" hidden><h2>Match bot</h2><ul id="talk" aria-live="polite"><li class="bot">Ask me about the score, a batter, wickets, fours or sixes. Tap the mic to talk.</li></ul><form id="qform"><input aria-label="Message the match bot" maxlength="200" required placeholder="How many runs has Kohli scored?"><button type="button" id="mic" aria-label="Speak">🎙</button><button>Send</button></form></section>
-<section id="chat" hidden><ul id="messages" aria-live="polite"></ul><div class="row"><button class="emoji">👏</button><button class="emoji">🔥</button><button class="emoji">😮</button></div><form id="cform"><input aria-label="Chat message" maxlength="300" required placeholder="Cheer for your side"><button>Send</button></form></section>
-<section id="pulse" hidden><h2>Match Pulse</h2><p>Tall bars mean a big swing. Tap one.</p><div id="bars"></div><p id="why" role="status"></p><ul id="whyballs"></ul></section>
-<section id="history" hidden><h2>Match history</h2><ul id="games"></ul></section>
-</aside></div>
-<p class="credit">Unofficial simulation. Scores are invented. Photos load from Wikipedia and Wikimedia Commons.</p>
-<dialog id="login"><form method="dialog" id="lform"><h2>Join the match</h2><input name="name" aria-label="Name (new fans)" placeholder="Name (new fans only)" autocomplete="nickname"><input name="email" type="email" aria-label="Email" placeholder="Email" required><input name="password" type="password" aria-label="Password" placeholder="Password, 6+ characters" minlength="6" required><p id="lerr" role="alert"></p><div class="row"><button value="login">Log in</button><button value="signup">Sign up</button><button type="button" id="close">Close</button></div></form></dialog>
-<div id="fx" aria-hidden="true"></div><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Krikbuzz Live</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#08111f">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="glass">
+    <a class="brand" href="#top" aria-label="Krikbuzz Live home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Krikbuzz <span class="brand-live">LIVE</span></span>
+    </a>
+    <div class="search" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="M20 20l-3.5-3.5"></path>
+      </svg>
+      <input id="find" type="search" autocomplete="off" aria-label="Search players" placeholder="Search players…">
+      <button id="vfind" type="button" class="icon-btn" aria-label="Search by voice" title="Search by voice">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0014 0M12 18v3M9 21h6"></path>
+        </svg>
+      </button>
+      <ul id="results" role="listbox" aria-label="Player search results" aria-live="polite"></ul>
+    </div>
+    <div class="header-actions">
+      <span id="net" role="status" data-state="connecting"><i class="dot" aria-hidden="true"></i><span class="net-text">Connecting…</span></span>
+      <button id="account" type="button">Log in</button>
+    </div>
+  </header>
+
+  <div class="app" id="top">
+    <nav class="glass" aria-label="Sections">
+      <button type="button" data-tab="sheet" aria-label="Scores" title="Scores" aria-current="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 10h18M9 10v10"></path></svg>
+        <span>Scores</span>
+      </button>
+      <button type="button" data-tab="feed" aria-label="Balls" title="Balls">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M7.5 6.5c3.5 3.2 3.5 7.8 0 11M16.5 6.5c-3.5 3.2-3.5 7.8 0 11"></path></svg>
+        <span>Balls</span>
+      </button>
+      <button type="button" data-tab="predict" aria-label="Predict" title="Predict">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1"></circle></svg>
+        <span>Predict</span>
+      </button>
+      <button type="button" data-tab="bot" aria-label="Match bot" title="Match bot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"></rect><path d="M12 8V4M9 13h.01M15 13h.01M8 16h8"></path></svg>
+        <span>Bot</span>
+      </button>
+      <button type="button" data-tab="chat" aria-label="Fan chat" title="Fan chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a3 3 0 013-3h10a3 3 0 013 3v8a3 3 0 01-3 3H9l-5 4z"></path></svg>
+        <span>Chat</span>
+      </button>
+      <button type="button" data-tab="pulse" aria-label="Pulse" title="Pulse">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l3-8 4 14 3-6h4"></path></svg>
+        <span>Pulse</span>
+      </button>
+      <button type="button" data-tab="history" aria-label="History" title="History">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        <span>History</span>
+      </button>
+    </nav>
+
+    <main>
+      <div id="stage">
+        <div class="stage-scrim" aria-hidden="true"></div>
+        <div class="top">
+          <span class="chip match-chip"><i class="live-dot" aria-hidden="true"></i>IND vs AUS · Simulated rematch</span>
+          <button id="sound" type="button" class="chip sound-btn" aria-pressed="false">Sound off</button>
+        </div>
+        <div class="duel">
+          <figure>
+            <div id="striker" class="face" aria-label="Current batter">–</div>
+            <figcaption id="striker-cap">Batting</figcaption>
+          </figure>
+          <div class="result-wrap">
+            <strong id="result" data-kind="dot">–</strong>
+            <span id="result-label" class="result-label">Next ball</span>
+          </div>
+          <figure>
+            <div id="attack" class="face" aria-label="Current bowler">–</div>
+            <figcaption id="attack-cap">Bowling</figcaption>
+          </figure>
+        </div>
+        <p id="say" aria-live="polite">Waiting for the next ball…</p>
+      </div>
+
+      <div class="trio">
+        <div class="glass trio-card">
+          <span class="trio-label">At the crease</span>
+          <div id="crease"><p class="muted">Waiting for batters…</p></div>
+        </div>
+        <div id="board" class="glass trio-card">
+          <p id="team" class="trio-label">Loading match…</p>
+          <h1 id="score">–</h1>
+          <p id="rate" class="muted">Connecting to live feed</p>
+        </div>
+        <div class="glass trio-card">
+          <span class="trio-label">Bowling</span>
+          <div id="bowler"><p class="muted">Waiting for bowler…</p></div>
+          <div class="balls6">
+            <div id="over" aria-label="This over"></div>
+            <div id="dots" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="missed" class="glass notice" role="status" hidden></div>
+    </main>
+
+    <aside class="glass">
+      <section id="sheet">
+        <div class="section-head">
+          <h2>Scoreboard</h2>
+          <span id="innings-tag" class="pill-tag">Live</span>
+        </div>
+        <div class="row team-tabs" role="tablist" aria-label="Team innings">
+          <button id="t1" type="button" role="tab" aria-selected="false">India</button>
+          <button id="t2" type="button" role="tab" aria-selected="false">Australia</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Batting</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr>
+            </thead>
+            <tbody id="card">
+              <tr><td colspan="6" class="empty-cell">Waiting for live scorecard…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="feed" hidden>
+        <div class="section-head">
+          <h2>Ball by ball</h2>
+          <button id="alerts" type="button" class="mini-btn">Wicket alerts</button>
+        </div>
+        <div id="summary" class="notice" hidden></div>
+        <ul id="balls"><li class="muted">No balls yet.</li></ul>
+      </section>
+
+      <section id="predict" hidden>
+        <div class="section-head">
+          <h2 id="open">Next over</h2>
+          <span class="pill-tag gold">Points</span>
+        </div>
+        <div class="row predict-grid">
+          <button type="button" data-b="0-5">0-5<small>runs</small></button>
+          <button type="button" data-b="6-10">6-10<small>runs</small></button>
+          <button type="button" data-b="11+">11+<small>runs</small></button>
+        </div>
+        <p id="pmsg" class="info-line" role="status">10 points if right, 3 if one bucket away.</p>
+        <h3 class="subhead">Leaderboard</h3>
+        <ol id="leaders"><li class="muted">Loading leaderboard…</li></ol>
+      </section>
+
+      <section id="bot" hidden>
+        <div class="section-head">
+          <h2>Match bot</h2>
+          <span class="pill-tag sky">Verified stats</span>
+        </div>
+        <ul id="talk" aria-live="polite">
+          <li class="bot">Ask me about the score, a batter, wickets, fours or sixes. Tap the mic to talk.</li>
+        </ul>
+        <form id="qform">
+          <input aria-label="Message the match bot" maxlength="200" required placeholder="How many runs has Kohli scored?">
+          <button type="button" id="mic" class="icon-btn" aria-label="Speak" title="Speak">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+              <path d="M5 11a7 7 0 0014 0M12 18v3M9 21h6"></path>
+            </svg>
+          </button>
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+
+      <section id="chat" hidden>
+        <div class="section-head">
+          <h2>Fan chat</h2>
+          <span class="pill-tag emerald">Moderated</span>
+        </div>
+        <ul id="messages" aria-live="polite"><li class="muted">Say hello to fellow fans.</li></ul>
+        <div class="row emoji-row" aria-label="Quick reactions">
+          <button type="button" class="emoji" aria-label="Applaud">👏</button>
+          <button type="button" class="emoji" aria-label="Fire">🔥</button>
+          <button type="button" class="emoji" aria-label="Wow">😮</button>
+          <button type="button" class="emoji" aria-label="Six">💥</button>
+        </div>
+        <form id="cform">
+          <input aria-label="Chat message" maxlength="300" required placeholder="Cheer for your side…">
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+
+      <section id="pulse" hidden>
+        <div class="section-head">
+          <h2>Match Pulse</h2>
+          <span class="pill-tag">Momentum</span>
+        </div>
+        <p class="muted small-note">Tall green bars show big batting overs. Red bars mark wicket swings. Tap any bar.</p>
+        <div class="pulse-chart">
+          <div id="bars" role="group" aria-label="Over momentum chart"></div>
+          <div class="pulse-legend">
+            <span><i class="leg-pos"></i>Batting surge</span>
+            <span><i class="leg-neg"></i>Wicket swing</span>
+          </div>
+        </div>
+        <p id="why" class="info-line" role="status">Tap an over bar to see what happened.</p>
+        <ul id="whyballs"></ul>
+      </section>
+
+      <section id="history" hidden>
+        <div class="section-head">
+          <h2>Match history</h2>
+          <span class="pill-tag">Recent</span>
+        </div>
+        <ul id="games"><li class="muted">Loading recent matches…</li></ul>
+      </section>
+    </aside>
+  </div>
+
+  <p class="credit">Unofficial simulation. Scores are invented. Player and stadium photos load from Wikipedia and Wikimedia Commons.</p>
+
+  <dialog id="login" aria-labelledby="login-title">
+    <form method="dialog" id="lform">
+      <div class="dialog-head">
+        <h2 id="login-title">Join the match</h2>
+        <button type="button" id="close" class="icon-btn" aria-label="Close dialog">✕</button>
+      </div>
+      <p class="muted small-note">Log in or create a free fan account to predict overs, chat, and ask the Match bot.</p>
+      <label class="field-label">
+        <span>Name <em>(new fans only)</em></span>
+        <input name="name" placeholder="Your display name" autocomplete="nickname">
+      </label>
+      <label class="field-label">
+        <span>Email</span>
+        <input name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
+      </label>
+      <label class="field-label">
+        <span>Password</span>
+        <input name="password" type="password" placeholder="6+ characters" minlength="6" autocomplete="current-password" required>
+      </label>
+      <p id="lerr" role="alert"></p>
+      <div class="row dialog-actions">
+        <button type="submit" value="login" class="primary">Log in</button>
+        <button type="submit" value="signup">Sign up</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="fx" aria-hidden="true"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
