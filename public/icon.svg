@@ -1,1 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#14213d"/><circle cx="50" cy="50" r="28" fill="#b83a34"/><path d="M40 25Q60 50 40 75" stroke="#fff" stroke-width="3" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0c1a2e"/>
+      <stop offset="100%" stop-color="#060d18"/>
+    </linearGradient>
+    <radialGradient id="ball" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="55%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#881337"/>
+    </radialGradient>
+  </defs>
+  <rect width="100" height="100" rx="22" fill="url(#bg)"/>
+  <circle cx="50" cy="50" r="30" fill="url(#ball)" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2.5"/>
+  <path d="M40 23Q61 50 40 77" stroke="#ffffff" stroke-width="3" stroke-dasharray="5 4" stroke-linecap="round" fill="none"/>
+  <path d="M47 22Q68 50 47 78" stroke="#ffffff" stroke-opacity="0.65" stroke-width="2" stroke-dasharray="4 5" stroke-linecap="round" fill="none"/>
+</svg>
