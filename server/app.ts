@@ -44,7 +44,11 @@ export async function start(port: number, interval = 2500) {
   const deliver = (raw: string) => {
     const m = JSON.parse(raw);
     if (m.type === 'ball') apply(m);
-    for (const [ws, queue] of clients) queue && m.type === 'ball' ? queue.push(m) : ws.send(raw);
+    for (const [ws, queue] of clients) {
+      if (ws.readyState !== WebSocket.OPEN) { clients.delete(ws); continue; }
+      if (queue && m.type === 'ball') queue.push(m);
+      else try { ws.send(raw); } catch { clients.delete(ws); }
+    }
   };
   if (sub) { await sub.subscribe(MATCH); sub.on('message', (_c, raw) => deliver(raw)); }
   const publish = async (m: object) => { const raw = JSON.stringify(m); pub ? await pub.publish(MATCH, raw) : deliver(raw); };
@@ -111,10 +115,12 @@ export async function start(port: number, interval = 2500) {
   });
   app.post('/api/auth/login', async (req, res) => {
     const { email, password } = req.body ?? {};
-    const key = `${req.ip}|${String(email).toLowerCase()}`, f = fails.get(key);
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password)
+      return void res.status(400).json({ error: 'Email and password are required' });
+    const key = `${req.ip}|${email.toLowerCase()}`, f = fails.get(key);
     if (f && f.n >= 5 && f.until > Date.now()) return void res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-    const [u] = await query('SELECT * FROM users WHERE email=$1', [String(email).toLowerCase()]);
-    if (!u || !(await bcrypt.compare(String(password), u.hash)))
+    const [u] = await query('SELECT * FROM users WHERE email=$1', [email.toLowerCase()]);
+    if (!u || !(await bcrypt.compare(password, u.hash)))
 {
       if (fails.size > 10_000) fails.clear();
       fails.set(key, { n: f && f.until > Date.now() ? f.n + 1 : 1, until: Date.now() + 900_000 });
@@ -266,8 +272,15 @@ export async function start(port: number, interval = 2500) {
       const from = params.has('since') ? Math.max(0, Math.floor(Number(params.get('since'))) || 0)
         : (game[0]?.seq ?? 1) - 1;
       let last = from;
-      for (const b of await since(from)) { ws.send(JSON.stringify(b)); last = b.seq; }
-      for (const b of queue) if (b.seq > last) ws.send(JSON.stringify(b));
+      for (const b of await since(from)) {
+        if (ws.readyState !== WebSocket.OPEN) break;
+        ws.send(JSON.stringify(b));
+        last = b.seq;
+      }
+      for (const b of queue) {
+        if (ws.readyState !== WebSocket.OPEN) break;
+        if (b.seq > last) ws.send(JSON.stringify(b));
+      }
       if (clients.has(ws)) clients.set(ws, null);
     } catch { ws.close(1011); }
   });
@@ -283,15 +296,20 @@ export async function start(port: number, interval = 2500) {
     step().catch(() => {});
   }, interval);
   // Commentary runs apart from the feed, in batches, and only while someone watches.
+  let commenting = false;
   const talker = setInterval(async () => {
-    if (!clients.size) return;
-    const fresh = (await query<{ data: Ball }>(`SELECT data FROM balls WHERE match_id=$1 AND commentary IS NULL
-      AND seq>$2 ORDER BY seq`, [MATCH, seq - 8])).map(r => r.data);
-    if (!fresh.length) return;
-    for (const [n, text] of await commentate(fresh)) {
-      await query('UPDATE balls SET commentary=$1 WHERE match_id=$2 AND seq=$3', [text, MATCH, n]);
-      await publish({ type: 'commentary', seq: n, text });
-    }
-  }, 20_000);
+    if (!clients.size || commenting) return;
+    commenting = true;
+    try {
+      const fresh = (await query<{ data: Ball }>(`SELECT data FROM balls WHERE match_id=$1 AND commentary IS NULL
+        AND seq>$2 ORDER BY seq LIMIT 10`, [MATCH, seq - 20])).map(r => r.data);
+      if (!fresh.length) return;
+      for (const [n, text] of await commentate(fresh)) {
+        await query('UPDATE balls SET commentary=$1 WHERE match_id=$2 AND seq=$3', [text, MATCH, n]);
+        await publish({ type: 'commentary', seq: n, text });
+      }
+    } catch (e) { console.error(e); }
+    finally { commenting = false; }
+  }, 12_000);
   return { server, stop: () => { clearInterval(timer); clearInterval(talker); pub?.disconnect(); sub?.disconnect(); wss.clients.forEach(c => c.terminate()); server.close(); } };
 }
