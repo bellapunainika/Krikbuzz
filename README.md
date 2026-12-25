@@ -95,16 +95,6 @@ npx tsx scripts/load.ts http://localhost:3000   # 50 concurrent WebSocket client
 | **Bonus** Offline PWA scorecard | Complete | `manifest.json`, `icon.svg`, network-first `sw.js` (`v2`), and `localStorage` score fallback |
 | **Bonus** Voice "Ask the match" & search | Complete | Web Speech API (`SpeechRecognition` + `speechSynthesis`) when browser supports it |
 
-### Verified 50-client live Render load test (`scripts/load.ts https://krikbuzz-jce6.onrender.com`)
-
-```text
-seq 162: 50/50 clients, spread 5 ms
-seq 163: 50/50 clients, spread 4 ms
-seq 164: 50/50 clients, spread 6 ms
-seq 165: 50/50 clients, spread 59 ms
-seq 166: 50/50 clients, spread 4 ms
-seq 167: 50/50 clients, spread 4 ms
-```
 
 
 ## Hosting note
