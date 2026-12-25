@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+**Live app:** https://krikbuzz-jce6.onrender.com *(health check: `/api/health`)*
+
 Real-time cricket match centre built for the **India AI Open Build** (Full Stack Development). Every delivery is simulated every 2.5 seconds, persisted with an increasing sequence number before broadcast, and fanned out over WebSockets with lossless reconnect replay, predictions, moderated fan chat, grounded AI Q&A and commentary, Match Pulse, and offline PWA support.
 
 ## Quick start (Node 20+)
@@ -59,16 +61,27 @@ npx tsx scripts/load.ts http://localhost:3000   # 50 concurrent WebSocket client
 |---|---|---|
 | **M1** Auth & roles (`fan` / `admin`) | Complete | bcrypt(10), HS256 JWT, `401`/`403`/`429` lockout verified by `npm test` |
 | **M2** Sequenced live feed & derived scorecard | Complete | Legal-ball overs, wides/no-balls/wickets/RR verified by `npm test` |
-| **M3** Realtime fan-out & reconnect replay | Complete | **50/50 clients, 2–8 ms spread** locally (`scripts/load.ts`); replay order tested |
+| **M3** Realtime fan-out & reconnect replay | Complete | **50/50 clients, 4–59 ms spread on live Render** (`2–8 ms` local); replay order tested |
 | **M4** Over predictions & live leaderboard | Complete | `serial()` locking, composite PK dedup, 10/3/0 scoring tested |
 | **M5** Fan chat, rate limit & AI moderation | Complete | `5 msg/10s` (`429`), word-list + LLM moderation (`422`) tested |
-| **M6** Grounded AI commentary & Q&A | Complete | Intent-only LLM + deterministic stat lookup + `grounded()` number check tested; non-blocking batched commentary every 12s |
+| **M6** Grounded AI commentary & Q&A | Complete | Verified live LLM commentary on Render (non-blocking 12s batch loop) + intent-only Q&A + `grounded()` number check tested |
 | **M7** Mobile-first responsive UI & accessibility | Complete | Stadium-night palette, fixed search layering, loading/empty/error states, clear Log in / Sign up / Log out UX, keyboard Escape/Tab, ARIA live regions |
 | **G1** Multi-instance Redis pub/sub | Implemented | Leader lock + channel fan-out in `server/app.ts` (**not yet verified across 2 live instances**) |
-| **G2** AI innings summary & 3 highlights | Complete | Generated once per finished innings via `highlights()`, cached in memory |
-| **Bonus** Wicket push alerts | Implemented | Web Push endpoints + service worker handler (**requires VAPID keys to verify live delivery**) |
+| **G2** AI innings summary & 3 highlights | Complete | Verified live on Render (3 highlights generated after innings 1) |
+| **Bonus** Wicket push alerts | Configured | VAPID public key verified live (`GET /api/push/key`) + service worker handler |
 | **Bonus** Offline PWA scorecard | Complete | `manifest.json`, `icon.svg`, network-first `sw.js` (`v2`), and `localStorage` score fallback |
 | **Bonus** Voice "Ask the match" & search | Complete | Web Speech API (`SpeechRecognition` + `speechSynthesis`) when browser supports it |
+
+### Verified 50-client live Render load test (`scripts/load.ts https://krikbuzz-jce6.onrender.com`)
+
+```text
+seq 162: 50/50 clients, spread 5 ms
+seq 163: 50/50 clients, spread 4 ms
+seq 164: 50/50 clients, spread 6 ms
+seq 165: 50/50 clients, spread 59 ms
+seq 166: 50/50 clients, spread 4 ms
+seq 167: 50/50 clients, spread 4 ms
+```
 
 ### Verified 50-client local load test (`scripts/load.ts`)
 
@@ -110,4 +123,4 @@ We keep an honest, commit-by-commit record of how AI tools were used during deve
 - **Login/logout clarity & anti-stuck UX:** Added dedicated `Log in` / `Sign up` modal tabs, clear signed-in user chip + role badge + distinct `Log out` button, toast feedback, disabled/loading button states with `finally` recovery, 12-second fetch timeouts, duplicate WebSocket cleanup, `online`/`offline` listeners, and `requestAnimationFrame` replay batching.
 - **Backend hardening:** Guarded `ws.send()` and replay sends with `ws.readyState === WebSocket.OPEN` so closing sockets cannot interrupt fan-out to other clients; added empty-body login validation (`400`); tightened AI commentary loop to 12s with an overlap guard and wider 20-ball window so fewer balls are skipped.
 - **Verification & tests:** Added `test/features.test.ts` (bringing suite from 2 → 7 passing tests covering `summarize()`, `grounded()`, `pulse()`, `ask()`, auth `400`/`401`/`429`, `404` match, locked `409` prediction, and multi-client WebSocket fan-out). Executed `scripts/load.ts` with 50 simultaneous WebSocket clients (50/50 delivery, 2–8 ms spread).
-- **Still unverified / next steps:** Live deployed URL check, real `LLM_API_KEY` end-to-end call, live Web Push notification delivery with VAPID keys, and 2-instance Redis pub/sub failover.
+- **Still unverified / next steps:** End-to-end browser Web Push notification receipt on a subscribed device, and 2-instance Redis pub/sub failover.
