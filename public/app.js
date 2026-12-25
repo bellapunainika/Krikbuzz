@@ -1,242 +1,606 @@
 const $ = s => document.querySelector(s), api = '/api/matches/demo';
-const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls || '' });
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let balls = read('balls', []), session = read('session', null), last = 0, ws, audio, soundOn = false, points = null, opened = 0;
+let side = 0, highlightedPlayer = null, drawTimer = null;
+
+const SQUAD = [
+  ['Rohit Sharma', 'Shubman Gill', 'Virat Kohli', 'Shreyas Iyer', 'KL Rahul', 'Suryakumar Yadav', 'Ravindra Jadeja', 'Mohammed Shami', 'Jasprit Bumrah', 'Kuldeep Yadav', 'Mohammed Siraj'],
+  ['Travis Head', 'David Warner', 'Mitchell Marsh', 'Steve Smith', 'Marnus Labuschagne', 'Josh Inglis', 'Glenn Maxwell', 'Mitchell Starc', 'Pat Cummins', 'Adam Zampa', 'Josh Hazlewood'],
+];
+const TITLE = { 'Steve Smith': 'Steve Smith (cricketer)', 'David Warner': 'David Warner (cricketer)' };
+const wiki = new Map();
+
+const initials = name => {
+  const parts = String(name || '').trim().split(/\s+/);
+  if (!parts.length || !parts[0]) return '?';
+  return parts.length === 1 ? parts[0].slice(0, 2).toUpperCase() : (parts[0][0] + parts.at(-1)[0]).toUpperCase();
+};
+
+const avatarHue = name => [...String(name)].reduce((s, c) => s + c.charCodeAt(0) * 11, 0) % 360;
 
 async function call(url, body) {
-  const r = await fetch(url, body ? { method: 'POST', body: JSON.stringify(body),
-    headers: { 'content-type': 'application/json', ...(session && { authorization: `Bearer ${session.token}` }) } } : {});
+  const r = await fetch(url, body ? {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(session && { authorization: `Bearer ${session.token}` }) },
+  } : {});
   const data = await r.json();
   if (r.status === 401 && session) { session = null; localStorage.removeItem('session'); account(); }
-  if (!r.ok) throw new Error(data.error);
+  if (!r.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
-function tone(freq, time = .12, type = 'triangle') {
-  if (!soundOn) return;
-  const o = audio.createOscillator(), g = audio.createGain();
-  o.type = type; o.frequency.value = freq; g.gain.value = .15;
-  g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + time);
-  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + time);
+
+function setNet(state, label) {
+  const n = $('#net');
+  if (!n) return;
+  n.dataset.state = state;
+  const txt = n.querySelector('.net-text');
+  if (txt) txt.textContent = label;
 }
-function burst(chars, n = 30) {
+
+function tone(freq, time = 0.12, type = 'triangle') {
+  if (!soundOn || !audio) return;
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.value = 0.14;
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + time);
+  o.connect(g).connect(audio.destination);
+  o.start();
+  o.stop(audio.currentTime + time);
+}
+
+const FX_COLORS = ['#fbbf24', '#38bdf8', '#34d399', '#fb7185'];
+function burst(chars, n = 28) {
+  const fx = $('#fx');
+  if (!fx) return;
   for (let i = 0; i < n; i++) {
     const p = el('i', chars[i % chars.length]);
-    p.style.cssText = `left:${Math.random() * 100}%;animation-delay:${Math.random() * .4}s;color:${i % 2 ? '#e8a917' : '#35b87c'}`;
-    $('#fx').append(p); setTimeout(() => p.remove(), 2200);
+    p.style.cssText = `left:${Math.random() * 100}%;animation-delay:${Math.random() * 0.4}s;color:${FX_COLORS[i % FX_COLORS.length]}`;
+    fx.append(p);
+    setTimeout(() => p.remove(), 2100);
   }
 }
+
 const mark = b => b.wicket ? 'W' : b.extra ? (b.extra === 'wide' ? 'wd' : 'nb') : b.runs;
-const line = b => el('li', `${b.over - 1}.${b.ball}  ${b.text}`);
-function draw(animate) {
-  const b = balls.at(-1); if (!b) return;
-  const inn = balls.filter(x => x.innings === b.innings), legal = inn.filter(x => !x.extra).length;
-  const runs = inn.reduce((s, x) => s + x.runs + (x.extra ? 1 : 0), 0);
-  $('#team').textContent = `${b.team} batting, innings ${b.innings}`;
-  $('#score').textContent = `${runs}/${inn.filter(x => x.wicket).length}`;
-  $('#rate').textContent = `${Math.floor(legal / 6)}.${legal % 6} overs, run rate ${legal ? (runs * 6 / legal).toFixed(2) : 0}`;
-  $('#over').replaceChildren(...inn.filter(x => x.over === b.over).map(x => el('i', mark(x), x.wicket ? 'W' : 'b' + x.runs)));
-  $('#say').textContent = b.text;
-  $('#balls').replaceChildren(...balls.slice(-30).reverse().map(line));
-  stats();
-  for (const [id, name] of [['#striker', b.batter], ['#attack', b.bowler]]) {
-    const n = $(id); if (n.dataset.name !== name) { n.dataset.name = name; n.style.backgroundImage = ''; n.textContent = name; photo(name, n); }
+const badgeClass = b => b.wicket ? 'W' : b.extra ? 'ex' : b.runs === 4 ? 'b4' : b.runs === 6 ? 'b6' : '';
+
+function ballLine(b) {
+  const li = el('li', '', 'ball-row');
+  const badge = el('span', String(mark(b)).toUpperCase(), `ball-badge ${badgeClass(b)}`.trim());
+  const body = el('div', '', 'ball-body');
+  body.append(el('span', `${b.over - 1}.${b.ball}`, 'ball-over'), document.createTextNode(b.text || ''));
+  li.append(badge, body);
+  return li;
+}
+
+function photo(title, node, big) {
+  if (!wiki.has(title)) {
+    wiki.set(title, fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(TITLE[title] ?? title))
+      .then(r => (r.ok ? r.json() : {})).catch(() => ({})));
   }
-  $('#result').textContent = b.wicket ? 'OUT' : b.extra ? b.extra.toUpperCase() : b.runs;
-  $('#dots').replaceChildren(...Array.from({ length: Math.max(0, 6 - inn.filter(x => x.over === b.over && !x.extra).length) }, () => el('i', '')));
-  if (!animate) return;
-  for (const k of ['#score', '#result']) { const e = $(k); e.classList.remove('roll'); e.getBoundingClientRect(); e.classList.add('roll'); }
-  if (b.wicket) { burst(['│', '╲'], 12); tone(110, .4, 'sawtooth'); }
-  else if (b.runs === 6) { burst(['🎉', '●', '▮'], 60); [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, .3), i * 90)); }
-  else if (b.runs === 4) { burst(['▮', '●']); tone(660); setTimeout(() => tone(880), 100); }
-  else tone(300, .05);
+  const currentTarget = node.dataset.name || title;
+  wiki.get(title).then(d => {
+    const url = (big && d.originalimage?.source) || d.thumbnail?.source;
+    if (!url) return;
+    if (node.dataset.name && node.dataset.name !== currentTarget) return;
+    const img = new Image();
+    img.onload = () => {
+      if (node.dataset.name && node.dataset.name !== currentTarget) return;
+      node.style.backgroundImage = `url("${url}")`;
+      node.classList.add('pic');
+    };
+    img.src = url;
+  });
 }
-let side = 0;
-const SQUAD = [['Rohit Sharma','Shubman Gill','Virat Kohli','Shreyas Iyer','KL Rahul','Suryakumar Yadav','Ravindra Jadeja','Mohammed Shami','Jasprit Bumrah','Kuldeep Yadav','Mohammed Siraj'],['Travis Head','David Warner','Mitchell Marsh','Steve Smith','Marnus Labuschagne','Josh Inglis','Glenn Maxwell','Mitchell Starc','Pat Cummins','Adam Zampa','Josh Hazlewood']];
+
 function who(name, note) {
-  const d = el('div', '', 'who'), a = el('span', name.slice(0, 2).toUpperCase(), 'av'), t = el('div', name);
+  const d = el('div', '', 'who');
+  const a = el('span', initials(name), 'av');
+  a.dataset.name = name;
+  a.style.background = `linear-gradient(135deg, hsl(${avatarHue(name)} 68% 42%), hsl(${(avatarHue(name) + 32) % 360} 65% 28%))`;
   photo(name, a);
-  a.style.background = `hsl(${[...name].reduce((s, c) => s + c.charCodeAt(0) * 7, 0) % 360} 45% 38%)`;
-  t.append(el('small', note)); d.append(a, t); return d;
+  const t = el('div', '', 'who-text');
+  t.append(el('div', name, 'who-name'), el('small', note));
+  d.append(a, t);
+  return d;
 }
+
 function batting(list) {
   const m = new Map();
   for (const b of list) {
     const p = m.get(b.batter) ?? { name: b.batter, r: 0, b: 0, f: 0, s: 0, out: 'not out' };
-    p.r += b.runs; p.b += b.extra === 'wide' ? 0 : 1; p.f += b.runs === 4; p.s += b.runs === 6;
+    p.r += b.runs;
+    p.b += b.extra === 'wide' ? 0 : 1;
+    p.f += b.runs === 4 ? 1 : 0;
+    p.s += b.runs === 6 ? 1 : 0;
     if (b.wicket) p.out = `${b.wicket}, b ${b.bowler}`;
     m.set(b.batter, p);
   }
   return [...m.values()];
 }
+
+function setResultBadge(b) {
+  const r = $('#result');
+  const lbl = $('#result-label');
+  if (b.wicket) {
+    r.textContent = 'OUT';
+    r.dataset.kind = 'wicket';
+    lbl.textContent = `Wicket · ${b.wicket}`;
+  } else if (b.extra) {
+    r.textContent = b.extra === 'wide' ? 'WD' : 'NB';
+    r.dataset.kind = 'extra';
+    lbl.textContent = b.extra === 'wide' ? 'Wide ball' : 'No ball';
+  } else if (b.runs === 6) {
+    r.textContent = '6';
+    r.dataset.kind = 'six';
+    lbl.textContent = 'Maximum!';
+  } else if (b.runs === 4) {
+    r.textContent = '4';
+    r.dataset.kind = 'four';
+    lbl.textContent = 'Boundary!';
+  } else {
+    r.textContent = String(b.runs);
+    r.dataset.kind = 'dot';
+    lbl.textContent = b.runs === 0 ? 'Dot ball' : b.runs === 1 ? '1 run' : `${b.runs} runs`;
+  }
+}
+
 function stats() {
-  const b = balls.at(-1), show = side || b.innings;
+  const b = balls.at(-1);
+  if (!b) return;
+  const show = side || b.innings;
   const batted = batting(balls.filter(x => x.innings === show));
-  const rest = SQUAD[show - 1].filter(n => !batted.some(p => p.name === n)).map(name => ({ name, r: 0, b: 0, f: 0, s: 0, out: 'yet to bat' }));
+  const rest = SQUAD[show - 1]
+    .filter(n => !batted.some(p => p.name === n))
+    .map(name => ({ name, r: 0, b: 0, f: 0, s: 0, out: 'yet to bat' }));
+  const now = batting(balls.filter(x => x.innings === b.innings));
+  const activeNames = new Set(now.filter(p => p.out === 'not out').slice(-2).map(p => p.name));
+
   const rows = [...batted, ...rest].map(p => {
-    const tr = el('tr', ''), first = el('td', '');
-    first.append(who(p.name, p.out));
-    tr.append(first, ...[p.r, p.b, p.f, p.s, p.b ? (p.r * 100 / p.b).toFixed(0) : 0].map(v => el('td', v)));
+    const isBatting = show === b.innings && activeNames.has(p.name);
+    const tr = el('tr', '', isBatting ? 'striker-row' : '');
+    if (highlightedPlayer === p.name) tr.classList.add('highlight-row');
+    tr.dataset.player = p.name;
+    const first = el('td', '');
+    first.append(who(isBatting ? `${p.name} *` : p.name, p.out));
+    const sr = p.b ? (p.r * 100 / p.b).toFixed(0) : '–';
+    tr.append(first, ...[p.r, p.b, p.f, p.s, sr].map(v => el('td', v)));
     return tr;
   });
+
   $('#card').replaceChildren(...rows);
-  $('#t1').classList.toggle('on', show === 1); $('#t2').classList.toggle('on', show === 2);
-  const now = batting(balls.filter(x => x.innings === b.innings));
-  $('#crease').replaceChildren(...now.filter(p => p.out === 'not out').slice(-2).map(p => who(p.name, `${p.r} (${p.b})`)));
+  $('#t1').classList.toggle('on', show === 1);
+  $('#t2').classList.toggle('on', show === 2);
+  $('#t1').setAttribute('aria-selected', String(show === 1));
+  $('#t2').setAttribute('aria-selected', String(show === 2));
+  $('#innings-tag').textContent = b.innings === 1 ? 'IND batting' : 'AUS batting';
+
+  const creaseList = now.filter(p => p.out === 'not out').slice(-2);
+  $('#crease').replaceChildren(...(creaseList.length
+    ? creaseList.map(p => who(p.name, `${p.r} (${p.b})`))
+    : [el('p', 'Innings break', 'muted')]));
+
   const spell = balls.filter(x => x.innings === b.innings && x.bowler === b.bowler);
-  $('#bowler').replaceChildren(who(b.bowler, `${spell.filter(x => x.wicket).length} for ${spell.reduce((s, x) => s + x.runs + (x.extra ? 1 : 0), 0)}`));
+  const wkts = spell.filter(x => x.wicket).length;
+  const conceded = spell.reduce((s, x) => s + x.runs + (x.extra ? 1 : 0), 0);
+  $('#bowler').replaceChildren(who(b.bowler, `${wkts}-${conceded}`));
 }
-$('#t1').onclick = () => { side = 1; if (balls.length) stats(); };
-$('#t2').onclick = () => { side = 2; if (balls.length) stats(); };
-async function history() {
-  const { matches } = await call(api + '/history');
-  $('#games').replaceChildren(...matches.map(g => {
-    const li = el('li', ''), open = el('button', `Match ${g.game}${g.live ? ' (live)' : ''}: ${g.innings.map(i => `${i.team} ${i.runs}/${i.wickets} (${i.overs})`).join(' · ')}`);
-    open.onclick = () => li.replaceChildren(open, ...g.innings.flatMap(i => [el('h2', i.team), ...i.batters.map(p => el('p', `${p.name}: ${p.runs} (${p.balls})`))]));
-    li.append(open); return li;
-  }));
+
+function draw(animate) {
+  const b = balls.at(-1);
+  if (!b) return;
+  const inn = balls.filter(x => x.innings === b.innings);
+  const legal = inn.filter(x => !x.extra).length;
+  const runs = inn.reduce((s, x) => s + x.runs + (x.extra ? 1 : 0), 0);
+  $('#team').textContent = `${b.team} · Innings ${b.innings}`;
+  $('#score').textContent = `${runs}/${inn.filter(x => x.wicket).length}`;
+  $('#rate').textContent = `${Math.floor(legal / 6)}.${legal % 6} overs · RR ${legal ? (runs * 6 / legal).toFixed(2) : '0.00'}`;
+  $('#over').replaceChildren(...inn.filter(x => x.over === b.over).map(x => el('i', mark(x), badgeClass(x))));
+  $('#say').textContent = b.text;
+  $('#balls').replaceChildren(...balls.slice(-30).reverse().map(ballLine));
+  stats();
+
+  for (const [id, capId, role, name] of [
+    ['#striker', '#striker-cap', 'Bat', b.batter],
+    ['#attack', '#attack-cap', 'Bowl', b.bowler],
+  ]) {
+    const n = $(id);
+    if (n.dataset.name !== name) {
+      n.dataset.name = name;
+      n.classList.remove('pic');
+      n.style.backgroundImage = '';
+      n.textContent = initials(name);
+      photo(name, n);
+    }
+    const shortName = name.split(' ').slice(-1)[0];
+    $(capId).textContent = `${role} · ${shortName}`;
+  }
+
+  setResultBadge(b);
+  $('#dots').replaceChildren(...Array.from(
+    { length: Math.max(0, 6 - inn.filter(x => x.over === b.over && !x.extra).length) },
+    () => el('i', ''),
+  ));
+
+  if (!animate) return;
+  for (const k of ['#score', '#result']) {
+    const e = $(k);
+    e.classList.remove('roll');
+    e.getBoundingClientRect();
+    e.classList.add('roll');
+  }
+  if (b.wicket) { burst(['│', '╲', '●'], 18); tone(110, 0.4, 'sawtooth'); }
+  else if (b.runs === 6) { burst(['🎉', '★', '●', '▮'], 52); [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.28), i * 90)); }
+  else if (b.runs === 4) { burst(['▮', '●', '★'], 28); tone(660); setTimeout(() => tone(880), 100); }
+  else tone(300, 0.05);
 }
-$('#clip').onloadeddata = e => e.target.hidden = false;
-const wiki = new Map(), TITLE = { 'Steve Smith': 'Steve Smith (cricketer)', 'David Warner': 'David Warner (cricketer)' };
-function photo(title, node, big) {
-  if (!wiki.has(title)) wiki.set(title, fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(TITLE[title] ?? title))
-    .then(r => r.json()).catch(() => ({})));
-  wiki.get(title).then(d => {
-    const url = (big && d.originalimage?.source) || d.thumbnail?.source;
-    if (url) { node.style.backgroundImage = `url("${url}")`; node.classList.add('pic'); }
+
+function scheduleDraw(animate) {
+  if (animate) {
+    if (drawTimer) { cancelAnimationFrame(drawTimer); drawTimer = null; }
+    draw(true);
+    return;
+  }
+  if (drawTimer) return;
+  drawTimer = requestAnimationFrame(() => {
+    drawTimer = null;
+    draw(false);
   });
 }
+
+function switchTab(tabId) {
+  document.querySelectorAll('nav button').forEach(x => {
+    const active = x.dataset.tab === tabId;
+    x.ariaCurrent = active ? 'true' : 'false';
+    $('#' + x.dataset.tab).hidden = !active;
+  });
+}
+
+$('#t1').onclick = () => { side = 1; if (balls.length) stats(); };
+$('#t2').onclick = () => { side = 2; if (balls.length) stats(); };
+
+async function history() {
+  const { matches } = await call(api + '/history');
+  if (!matches.length) {
+    $('#games').replaceChildren(el('li', 'No completed matches yet.', 'muted'));
+    return;
+  }
+  $('#games').replaceChildren(...matches.map(g => {
+    const li = el('li', '');
+    const summaryText = `Match ${g.game}${g.live ? ' (live)' : ''}: ${g.innings.map(i => `${i.team} ${i.runs}/${i.wickets} (${i.overs})`).join(' · ')}`;
+    const open = el('button', summaryText, 'game-toggle');
+    open.type = 'button';
+    open.setAttribute('aria-expanded', 'false');
+    const details = el('div', '', 'game-details');
+    details.hidden = true;
+    for (const inn of g.innings) {
+      details.append(el('h3', inn.team));
+      for (const p of inn.batters) {
+        details.append(el('p', `${p.name}: ${p.runs} (${p.balls})`));
+      }
+    }
+    open.onclick = () => {
+      details.hidden = !details.hidden;
+      open.setAttribute('aria-expanded', String(!details.hidden));
+    };
+    li.append(open, details);
+    return li;
+  }));
+}
+
+function focusPlayerInScoreboard(name) {
+  const teamIdx = SQUAD.findIndex(team => team.includes(name));
+  if (teamIdx >= 0) side = teamIdx + 1;
+  highlightedPlayer = name;
+  switchTab('sheet');
+  if (balls.length) stats();
+  const row = $(`#card tr[data-player="${CSS.escape(name)}"]`);
+  row?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  setTimeout(() => {
+    if (highlightedPlayer === name) {
+      highlightedPlayer = null;
+      if (balls.length) stats();
+    }
+  }, 3500);
+}
+
 function search(q) {
   const word = q.trim().toLowerCase();
   const all = batting(balls);
-  const found = word ? SQUAD.flat().filter(n => n.toLowerCase().includes(word)).slice(0, 5)
-    .map(name => all.find(p => p.name === name) ?? { name, r: 0, b: 0, f: 0, s: 0 }) : [];
-  $('#results').replaceChildren(...found.map(p => { const li = el('li', ''); li.append(who(p.name, `${p.r} runs from ${p.b} balls, ${p.f} fours, ${p.s} sixes`)); return li; }));
-  if (word && !found.length) $('#results').replaceChildren(el('li', 'No player by that name.'));
+  const found = word
+    ? SQUAD.flat().filter(n => n.toLowerCase().includes(word)).slice(0, 6)
+      .map(name => all.find(p => p.name === name) ?? { name, r: 0, b: 0, f: 0, s: 0 })
+    : [];
+  if (!word) { $('#results').replaceChildren(); return; }
+  if (!found.length) {
+    $('#results').replaceChildren(el('li', 'No player found matching that name.', 'result-empty'));
+    return;
+  }
+  $('#results').replaceChildren(...found.map(p => {
+    const li = el('li', '');
+    li.setAttribute('role', 'option');
+    const btn = el('button', '', 'result-btn');
+    btn.type = 'button';
+    btn.append(who(p.name, `${p.r} runs (${p.b} balls) · ${p.f} fours · ${p.s} sixes`));
+    btn.onclick = () => {
+      $('#find').value = '';
+      search('');
+      focusPlayerInScoreboard(p.name);
+    };
+    li.append(btn);
+    return li;
+  }));
 }
+
 $('#find').oninput = e => search(e.target.value);
-$('#find').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; search(''); } };
+$('#find').onfocus = e => { if (e.target.value.trim()) search(e.target.value); };
+$('#find').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; search(''); e.target.blur(); } };
+document.addEventListener('click', e => {
+  if (!e.target.closest('.search')) $('#results').replaceChildren();
+});
+
 async function board() {
   const { leaderboard } = await call(api + '/leaderboard');
-  $('#leaders').replaceChildren(...(leaderboard.length ? leaderboard.map(u => el('li', `${u.name}: ${u.points}`)) : [el('li', 'No predictions yet. Be the first.')]));
+  if (!leaderboard.length) {
+    $('#leaders').replaceChildren(el('li', 'No predictions yet. Be the first!', 'muted'));
+    points = 0;
+    return;
+  }
+  $('#leaders').replaceChildren(...leaderboard.map((u, idx) => {
+    const li = el('li', '');
+    const rank = el('span', String(idx + 1), `rank-badge ${idx < 3 ? 'r' + (idx + 1) : ''}`.trim());
+    const name = el('span', u.name, 'leader-name');
+    const pts = el('span', `${u.points} pts`, 'leader-pts');
+    li.append(rank, name, pts);
+    return li;
+  }));
   const mine = leaderboard.find(u => u.id === session?.user.id)?.points;
-  if (mine > points && points !== null) { burst(['🪙'], 15); tone(990, .3); }
+  if (mine > points && points !== null) { burst(['🪙', '★'], 18); tone(990, 0.3); }
   points = mine ?? 0;
 }
+
 async function openOver() {
-  const o = await call(api + '/predictions/open'), key = `${o.game}-${o.innings}-${o.over}`;
+  const o = await call(api + '/predictions/open');
+  const key = `${o.game}-${o.innings}-${o.over}`;
   if ($('#open').dataset.key === key) return;
   Object.assign($('#open').dataset, { key, innings: o.innings, over: o.over });
   $('#open').textContent = `Predict over ${o.over}, innings ${o.innings}`;
   document.querySelectorAll('[data-b]').forEach(x => x.classList.remove('picked'));
   $('#pmsg').textContent = '10 points if right, 3 if one bucket away.';
 }
-const chat = m => { $('#messages').append(el('li', `${m.name}: ${m.text}`)); while ($('#messages').children.length > 50) $('#messages').firstChild.remove(); };
+
+const chat = m => {
+  const list = $('#messages');
+  const first = list.firstElementChild;
+  if (first && first.classList.contains('muted')) first.remove();
+  const li = el('li', '');
+  li.append(el('span', `${m.name}:`, 'chat-name'), document.createTextNode(` ${m.text}`));
+  list.append(li);
+  while (list.children.length > 50) list.firstChild.remove();
+  list.scrollTop = list.scrollHeight;
+};
 
 function summary(m) {
   if (!m.summary) return;
   $('#summary').hidden = false;
-  $('#summary').replaceChildren(el('strong', 'Innings summary'), el('p', m.summary), ...m.highlights.map(h => el('p', '★ ' + h)));
+  $('#summary').replaceChildren(
+    el('strong', 'Innings summary'),
+    el('p', m.summary),
+    ...m.highlights.map(h => el('p', '★ ' + h)),
+  );
 }
+
 async function connect() {
   const reconnect = last > 0;
-  if (reconnect) try {
-    const { balls: gone } = await call(`${api}/balls?since=${last}`);
-    if (gone.length) {
-      $('#missed').hidden = false;
-      $('#missed').textContent = `What you missed: ${gone.length} balls, ${gone.reduce((s, b) => s + b.runs + (b.extra ? 1 : 0), 0)} runs, ${gone.filter(b => b.wicket).length} wickets.`;
-      setTimeout(() => $('#missed').hidden = true, 8000);
-    }
-  } catch {}
+  if (reconnect) {
+    try {
+      const { balls: gone } = await call(`${api}/balls?since=${last}`);
+      if (gone.length) {
+        $('#missed').hidden = false;
+        $('#missed').textContent = `What you missed: ${gone.length} balls, ${gone.reduce((s, b) => s + b.runs + (b.extra ? 1 : 0), 0)} runs, ${gone.filter(b => b.wicket).length} wickets.`;
+        setTimeout(() => $('#missed').hidden = true, 8000);
+      }
+    } catch {}
+  }
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?matchId=demo${reconnect ? '&since=' + last : ''}`);
-  ws.onopen = () => { opened = Date.now(); $('#net').textContent = 'Live'; if (!reconnect) balls = []; };
-  ws.onclose = () => { $('#net').textContent = 'Offline, showing saved score'; setTimeout(connect, 2000); };
+  ws.onopen = () => {
+    opened = Date.now();
+    setNet('live', 'Live');
+    if (!reconnect) balls = [];
+  };
+  ws.onclose = () => {
+    setNet('offline', 'Offline · saved score');
+    setTimeout(connect, 2000);
+  };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === 'ball') {
       if (m.seq <= last) return;
       last = m.seq;
       if (m.game !== balls.at(-1)?.game) balls = [];
-      balls.push(m); draw(Date.now() - opened > 1500);
+      balls.push(m);
+      const isLive = Date.now() - opened > 1500;
+      scheduleDraw(isLive);
       try { localStorage.setItem('balls', JSON.stringify(balls)); } catch {}
-      if (!m.extra) openOver().catch(() => {});
-    } else if (m.type === 'commentary') { const b = balls.find(x => x.seq === m.seq); if (b) { b.text = m.text; draw(); } }
-    else if (m.type === 'chat') chat(m);
+      if (!m.extra && isLive) openOver().catch(() => {});
+    } else if (m.type === 'commentary') {
+      const b = balls.find(x => x.seq === m.seq);
+      if (b) { b.text = m.text; scheduleDraw(false); }
+    } else if (m.type === 'chat') chat(m);
     else if (m.type === 'leaderboard') board().catch(() => {});
     else if (m.type === 'summary') summary(m);
   };
 }
+
 async function pulse() {
   const { overs } = await call(api + '/pulse');
+  if (!overs.length) {
+    $('#bars').replaceChildren(el('p', 'No overs yet.', 'muted'));
+    return;
+  }
   $('#bars').replaceChildren(...overs.map(o => {
     const bar = el('button', '', o.momentum < 0 ? 'low' : '');
-    bar.style.height = Math.min(120, 10 + Math.abs(o.momentum) * 7) + 'px';
+    bar.type = 'button';
+    bar.style.height = Math.min(62, 14 + Math.abs(o.momentum) * 4.5) + 'px';
+    bar.title = `Inn ${o.innings} · Over ${o.over}: ${o.runs}r, ${o.wickets}w`;
     bar.ariaLabel = `Innings ${o.innings} over ${o.over}: ${o.runs} runs, ${o.wickets} wickets`;
+    bar.setAttribute('aria-pressed', 'false');
     bar.onclick = async () => {
+      document.querySelectorAll('#bars button').forEach(b => {
+        b.classList.toggle('selected', b === bar);
+        b.setAttribute('aria-pressed', String(b === bar));
+      });
       $('#why').textContent = 'Reading the over…';
-      $('#why').textContent = (await call(`${api}/pulse/${o.innings}/${o.over}`)).text;
-      $('#whyballs').replaceChildren(...balls.filter(b => o.seqs.includes(b.seq)).map(line));
+      try {
+        $('#why').textContent = (await call(`${api}/pulse/${o.innings}/${o.over}`)).text;
+      } catch (err) {
+        $('#why').textContent = err.message;
+      }
+      $('#whyballs').replaceChildren(...balls.filter(b => o.seqs.includes(b.seq)).map(ballLine));
     };
     return bar;
   }));
 }
-function account() { $('#account').textContent = session ? 'Log out' : 'Log in'; }
-const need = () => session || ($('#login').showModal(), false);
+
+function account() {
+  const btn = $('#account');
+  btn.textContent = session ? `${session.user.name} · Log out` : 'Log in';
+}
+
+const need = () => {
+  if (session) return true;
+  $('#lerr').textContent = '';
+  $('#login').showModal();
+  return false;
+};
 
 document.querySelectorAll('nav button').forEach(n => n.onclick = () => {
-  document.querySelectorAll('nav button').forEach(x => { x.ariaCurrent = x === n; $('#' + x.dataset.tab).hidden = x !== n; });
-  tone(500, .05); if (n.dataset.tab === 'history') history().catch(e => $('#games').textContent = e.message); if (n.dataset.tab === 'pulse') pulse().catch(e => $('#why').textContent = e.message);
+  switchTab(n.dataset.tab);
+  tone(500, 0.05);
+  if (n.dataset.tab === 'history') history().catch(e => $('#games').replaceChildren(el('li', e.message, 'chat-err')));
+  if (n.dataset.tab === 'pulse') pulse().catch(e => $('#why').textContent = e.message);
+  if (n.dataset.tab === 'predict') { openOver().catch(() => {}); board().catch(() => {}); }
 });
-$('#sound').onclick = e => { soundOn = !soundOn; audio ??= new AudioContext(); e.target.textContent = soundOn ? 'Sound on' : 'Sound off'; e.target.ariaPressed = soundOn; tone(700); };
-$('#account').onclick = () => { if (session) { session = null; localStorage.removeItem('session'); account(); } else need(); };
-$('#close').onclick = () => $('#login').close();
+
+$('#sound').onclick = e => {
+  soundOn = !soundOn;
+  audio ??= new AudioContext();
+  if (soundOn && audio.state === 'suspended') audio.resume().catch(() => {});
+  e.target.textContent = soundOn ? 'Sound on' : 'Sound off';
+  e.target.ariaPressed = String(soundOn);
+  tone(700);
+};
+
+$('#account').onclick = () => {
+  if (session) {
+    session = null;
+    localStorage.removeItem('session');
+    account();
+    board().catch(() => {});
+  } else need();
+};
+
+$('#close').onclick = () => { $('#lerr').textContent = ''; $('#login').close(); };
+$('#login').addEventListener('close', () => { $('#lerr').textContent = ''; });
+
 $('#lform').onsubmit = async e => {
   e.preventDefault();
+  $('#lerr').textContent = '';
   try {
-    session = await call('/api/auth/' + e.submitter.value, Object.fromEntries(new FormData(e.target)));
-    localStorage.setItem('session', JSON.stringify(session)); e.target.reset(); $('#login').close(); account();
-  } catch (err) { $('#lerr').textContent = err.message; }
+    const mode = e.submitter?.value || 'login';
+    session = await call('/api/auth/' + mode, Object.fromEntries(new FormData(e.target)));
+    localStorage.setItem('session', JSON.stringify(session));
+    e.target.reset();
+    $('#login').close();
+    account();
+    board().catch(() => {});
+  } catch (err) {
+    $('#lerr').textContent = err.message;
+  }
 };
+
 document.querySelectorAll('[data-b]').forEach(btn => btn.onclick = async () => {
   if (!need()) return;
+  const { innings, over } = $('#open').dataset;
+  if (!innings || !over) { $('#pmsg').textContent = 'Still loading next over…'; return; }
   try {
-    const { innings, over } = $('#open').dataset;
     await call(api + '/predictions', { innings: +innings, over: +over, bucket: btn.dataset.b });
-    btn.classList.add('picked'); $('#pmsg').textContent = `Locked in: ${btn.dataset.b} runs.`; tone(800);
-  } catch (e) { $('#pmsg').textContent = e.message; }
+    document.querySelectorAll('[data-b]').forEach(x => x.classList.remove('picked'));
+    btn.classList.add('picked');
+    $('#pmsg').textContent = `Locked in: ${btn.dataset.b} runs for over ${over}.`;
+    tone(800);
+  } catch (e) {
+    $('#pmsg').textContent = e.message;
+  }
 });
+
 async function send(text) {
   if (!need()) return false;
-  try { await call(api + '/chat', { text }); return true; } catch (e) { $('#messages').append(el('li', e.message)); }
+  try {
+    await call(api + '/chat', { text });
+    return true;
+  } catch (e) {
+    $('#messages').append(el('li', e.message, 'chat-err'));
+    return false;
+  }
 }
-$('#cform').onsubmit = async e => { e.preventDefault(); const i = e.target.querySelector('input'); if (await send(i.value)) i.value = ''; };
+
+$('#cform').onsubmit = async e => {
+  e.preventDefault();
+  const i = e.target.querySelector('input');
+  if (await send(i.value)) i.value = '';
+};
 document.querySelectorAll('.emoji').forEach(x => x.onclick = () => { burst([x.textContent], 8); send(x.textContent); });
+
 function bubble(text, mine) {
-  const li = el('li', text, mine ? 'me' : 'bot'); $('#talk').append(li); li.scrollIntoView({ block: 'nearest' }); return li;
+  const li = el('li', text, mine ? 'me' : 'bot');
+  $('#talk').append(li);
+  li.scrollIntoView({ block: 'nearest' });
+  return li;
 }
+
 let spoken = false;
 $('#qform').onsubmit = async e => {
-  e.preventDefault(); if (!need()) return;
-  const input = $('#qform input'), question = input.value; input.value = '';
-  bubble(question, true); const reply = bubble('Checking the scorebook…');
+  e.preventDefault();
+  if (!need()) return;
+  const input = $('#qform input');
+  const question = input.value;
+  input.value = '';
+  bubble(question, true);
+  const reply = bubble('Checking the scorebook…');
   try {
     const r = await call(api + '/ask', { question });
-    reply.textContent = r.answer;
-    if (spoken) speechSynthesis.speak(new SpeechSynthesisUtterance(r.answer));
+    reply.replaceChildren(el('div', r.answer));
+    if (spoken && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(r.answer));
     const used = balls.filter(b => r.evidence.includes(b.seq));
-    if (used.length) { const show = el('button', `Show me the balls (${used.length})`); show.onclick = () => show.replaceWith(...used.map(b => el('p', `${b.over - 1}.${b.ball} ${b.text}`))); reply.append(show); }
-  } catch (err) { reply.textContent = err.message; }
+    if (used.length) {
+      const show = el('button', `Show me the balls (${used.length})`, 'evidence-btn');
+      show.type = 'button';
+      show.onclick = () => show.replaceWith(...used.map(b => el('p', `${b.over - 1}.${b.ball} · ${b.text}`, 'evidence-line')));
+      reply.append(show);
+    }
+  } catch (err) {
+    reply.textContent = err.message;
+  }
   spoken = false;
 };
+
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 function listen(done) {
-  const r = new Speech(); r.lang = 'en-IN';
+  const r = new Speech();
+  r.lang = 'en-IN';
   r.onresult = e => done(e.results[0][0].transcript);
   r.onerror = () => bubble('I could not hear you. Please type instead.');
   r.start();
 }
+
 $('#mic').hidden = $('#vfind').hidden = !Speech;
 $('#mic').onclick = () => listen(t => { spoken = true; $('#qform input').value = t; $('#qform').requestSubmit(); });
 $('#vfind').onclick = () => listen(t => { $('#find').value = t.replace(/\.$/, ''); search($('#find').value); });
+
 $('#alerts').onclick = async e => {
   if (!need()) return;
   try {
@@ -244,10 +608,19 @@ $('#alerts').onclick = async e => {
     if (!key) throw new Error('Alerts are not set up yet');
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    await call('/api/push/subscribe', sub.toJSON()); e.target.textContent = 'Wicket alerts on';
-  } catch (err) { e.target.textContent = err.message; }
+    await call('/api/push/subscribe', sub.toJSON());
+    e.target.textContent = 'Alerts on';
+  } catch (err) {
+    e.target.textContent = err.message;
+  }
 };
-navigator.serviceWorker?.register('/sw.js');
-account(); draw(); connect(); call(api + '/summary').then(summary).catch(() => {}); openOver().catch(() => {}); board().catch(() => {});
+
+navigator.serviceWorker?.register('/sw.js').catch(() => {});
+account();
+draw(false);
+connect();
+call(api + '/summary').then(summary).catch(() => {});
+openOver().catch(() => {});
+board().catch(() => {});
 call(api + '/chat').then(r => r.messages.forEach(chat)).catch(() => {});
 photo('Narendra Modi Stadium', $('#stage'), true);
