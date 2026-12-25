@@ -26,10 +26,18 @@ export async function start(port: number, interval = 2500) {
   const since = async (seq: number) => (await query<{ data: Ball }>(
     'SELECT data, commentary FROM balls WHERE match_id=$1 AND seq>$2 ORDER BY seq', [MATCH, seq]))
     .map((r: any) => (r.commentary ? { ...r.data, text: r.commentary } : r.data) as Ball);
-  let game = (await query<{ data: Ball }>(
+  const loadGame = () => query<{ data: Ball }>(
     `SELECT data FROM balls WHERE match_id=$1 AND game=(SELECT MAX(game) FROM balls WHERE match_id=$1)
-     ORDER BY seq`, [MATCH])).map(r => r.data);
+     ORDER BY seq`, [MATCH]);
+  let game = (await loadGame()).map(r => r.data);
   let seq = game.at(-1)?.seq ?? 0;
+  const resync = async () => {
+    const rows = (await loadGame()).map(r => r.data);
+    if (rows.length) {
+      game = rows;
+      seq = rows.at(-1)!.seq;
+    }
+  };
 
   // While a client is catching up, live balls wait in its queue.
   const clients = new Map<WebSocket, Ball[] | null>();
@@ -72,8 +80,16 @@ export async function start(port: number, interval = 2500) {
   async function produce() {
     const ball: Ball & { text?: string } = nextBall(game, seq + 1);
     ball.text = describe(ball);
-    await query('INSERT INTO balls(match_id,seq,game,data) VALUES($1,$2,$3,$4)',
-      [MATCH, ball.seq, ball.game, JSON.stringify(ball)]);
+    try {
+      await query('INSERT INTO balls(match_id,seq,game,data) VALUES($1,$2,$3,$4)',
+        [MATCH, ball.seq, ball.game, JSON.stringify(ball)]);
+    } catch (err: any) {
+      if (err?.code === '23505') {
+        await resync();
+        throw err;
+      }
+      throw err;
+    }
     const all = ball.game === game.at(-1)?.game ? [...game, ball] : [ball];
     apply(ball);
     await publish(ball);
@@ -293,7 +309,13 @@ export async function start(port: number, interval = 2500) {
       if (await pub.get('leader') !== me) return;
       await pub.pexpire('leader', interval * 3);
     }
-    step().catch(() => {});
+    step().catch(async (err: any) => {
+      if (err?.code === '23505') console.warn(`Resynced simulator to seq ${seq} after duplicate key`);
+      else {
+        console.error('Simulator tick failed:', err?.message ?? err);
+        await resync().catch(() => {});
+      }
+    });
   }, interval);
   // Commentary runs apart from the feed, in batches, and only while someone watches.
   let commenting = false;
