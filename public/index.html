@@ -71,6 +71,9 @@
     <main>
       <div id="stage">
         <div class="stage-scrim" aria-hidden="true"></div>
+        <div class="stage-lights" aria-hidden="true"></div>
+        <div id="wicket-flash" class="wicket-flash" aria-hidden="true"></div>
+        <div id="callout" class="stage-callout" aria-hidden="true" hidden></div>
         <div class="top">
           <span class="chip match-chip"><i class="live-dot" aria-hidden="true"></i>IND vs AUS · Simulated rematch</span>
           <button id="sound" type="button" class="chip sound-btn" aria-pressed="false">Sound off</button>
@@ -88,6 +91,14 @@
             <div id="attack" class="face" aria-label="Current bowler">–</div>
             <figcaption id="attack-cap">Bowling</figcaption>
           </figure>
+          <span id="delivery-ball" class="delivery-ball" aria-hidden="true"></span>
+          <svg id="stumps" class="stumps" viewBox="0 0 60 66" aria-hidden="true" hidden>
+            <rect class="stump" x="12" y="14" width="6" height="48" rx="3" fill="#fde047"></rect>
+            <rect class="stump" x="27" y="14" width="6" height="48" rx="3" fill="#fbbf24"></rect>
+            <rect class="stump" x="42" y="14" width="6" height="48" rx="3" fill="#fde047"></rect>
+            <rect class="bail" x="11" y="9" width="17" height="4" rx="2" fill="#f8fafc"></rect>
+            <rect class="bail" x="32" y="9" width="17" height="4" rx="2" fill="#f8fafc"></rect>
+          </svg>
         </div>
         <p id="say" aria-live="polite">Waiting for the next ball…</p>
       </div>
@@ -258,8 +269,12 @@
     </form>
   </dialog>
 
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <div id="fx" aria-hidden="true"></div>
-  <script src="/app.js"></script>
+  <script src="/vendor/gsap.min.js" defer></script>
+  <script src="/vendor/confetti.browser.js" defer></script>
+  <script src="/motion.js" defer></script>
+  <script src="/app.js" defer></script>
 </body>
 </html>

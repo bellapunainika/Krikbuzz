@@ -213,29 +213,37 @@ function draw(animate) {
   const inn = balls.filter(x => x.innings === b.innings);
   const legal = inn.filter(x => !x.extra).length;
   const runs = inn.reduce((s, x) => s + x.runs + (x.extra ? 1 : 0), 0);
+  const wkts = inn.filter(x => x.wicket).length;
+  const overBalls = inn.filter(x => x.over === b.over);
+
   $('#team').textContent = `${b.team} · Innings ${b.innings}`;
-  $('#score').textContent = `${runs}/${inn.filter(x => x.wicket).length}`;
+  if (window.Motion) window.Motion.rollScore(runs, wkts, animate);
+  else $('#score').textContent = `${runs}/${wkts}`;
   $('#rate').textContent = `${Math.floor(legal / 6)}.${legal % 6} overs · RR ${legal ? (runs * 6 / legal).toFixed(2) : '0.00'}`;
-  $('#over').replaceChildren(...inn.filter(x => x.over === b.over).map(x => el('i', mark(x), badgeClass(x))));
+  $('#over').replaceChildren(...overBalls.map(x => el('i', mark(x), badgeClass(x))));
+  window.Motion?.popOverBall(`${b.game}-${b.innings}-${b.over}`, overBalls.length, animate);
   $('#say').textContent = b.text;
   $('#balls').replaceChildren(...balls.slice(-30).reverse().map(ballLine));
   stats();
 
-  for (const [id, capId, role, name] of [
-    ['#striker', '#striker-cap', 'Bat', b.batter],
-    ['#attack', '#attack-cap', 'Bowl', b.bowler],
-  ]) {
-    const n = $(id);
-    if (n.dataset.name !== name) {
-      n.dataset.name = name;
-      n.classList.remove('pic');
-      n.style.backgroundImage = '';
-      n.textContent = initials(name);
-      photo(name, n);
+  const batterChanged = $('#striker').dataset.name && $('#striker').dataset.name !== b.batter;
+  const applyFaces = () => {
+    for (const [id, capId, role, name] of [
+      ['#striker', '#striker-cap', 'Bat', b.batter],
+      ['#attack', '#attack-cap', 'Bowl', b.bowler],
+    ]) {
+      const n = $(id);
+      if (n.dataset.name !== name) {
+        n.dataset.name = name;
+        n.classList.remove('pic');
+        n.style.backgroundImage = '';
+        n.textContent = initials(name);
+        photo(name, n);
+      }
+      const shortName = name.split(' ').slice(-1)[0];
+      $(capId).textContent = `${role} · ${shortName}`;
     }
-    const shortName = name.split(' ').slice(-1)[0];
-    $(capId).textContent = `${role} · ${shortName}`;
-  }
+  };
 
   setResultBadge(b);
   $('#dots').replaceChildren(...Array.from(
@@ -243,16 +251,20 @@ function draw(animate) {
     () => el('i', ''),
   ));
 
-  if (!animate) return;
-  for (const k of ['#score', '#result']) {
-    const e = $(k);
-    e.classList.remove('roll');
-    e.getBoundingClientRect();
-    e.classList.add('roll');
+  if (!animate) {
+    applyFaces();
+    return;
   }
-  if (b.wicket) { burst(['│', '╲', '●'], 18); tone(110, 0.4, 'sawtooth'); }
-  else if (b.runs === 6) { burst(['🎉', '★', '●', '▮'], 52); [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.28), i * 90)); }
-  else if (b.runs === 4) { burst(['▮', '●', '★'], 28); tone(660); setTimeout(() => tone(880), 100); }
+
+  if (window.Motion) {
+    window.Motion.playBall(b, { batterChanged, applyFaces });
+  } else {
+    applyFaces();
+  }
+
+  if (b.wicket) tone(110, 0.4, 'sawtooth');
+  else if (b.runs === 6) [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.28), i * 90));
+  else if (b.runs === 4) { tone(660); setTimeout(() => tone(880), 100); }
   else tone(300, 0.05);
 }
 
@@ -270,11 +282,15 @@ function scheduleDraw(animate) {
 }
 
 function switchTab(tabId) {
+  let shown = null;
   document.querySelectorAll('nav button').forEach(x => {
     const active = x.dataset.tab === tabId;
     x.ariaCurrent = active ? 'true' : 'false';
-    $('#' + x.dataset.tab).hidden = !active;
+    const sec = $('#' + x.dataset.tab);
+    sec.hidden = !active;
+    if (active) shown = sec;
   });
+  window.Motion?.enterPanel(shown);
 }
 
 $('#t1').onclick = () => { side = 1; if (balls.length) stats(); };
@@ -361,6 +377,7 @@ document.addEventListener('click', e => {
 });
 
 async function board() {
+  const prev = window.Motion?.captureLeaders();
   const { leaderboard } = await call(api + '/leaderboard');
   if (!leaderboard.length) {
     $('#leaders').replaceChildren(el('li', 'No predictions yet. Be the first!', 'muted'));
@@ -369,14 +386,20 @@ async function board() {
   }
   $('#leaders').replaceChildren(...leaderboard.map((u, idx) => {
     const li = el('li', '');
+    li.dataset.uid = String(u.id);
+    li.dataset.pts = String(u.points);
     const rank = el('span', String(idx + 1), `rank-badge ${idx < 3 ? 'r' + (idx + 1) : ''}`.trim());
     const name = el('span', u.name, 'leader-name');
     const pts = el('span', `${u.points} pts`, 'leader-pts');
     li.append(rank, name, pts);
     return li;
   }));
+  window.Motion?.animateLeaders(prev);
   const mine = leaderboard.find(u => u.id === session?.user.id)?.points;
-  if (mine > points && points !== null) { burst(['🪙', '★'], 18); tone(990, 0.3); }
+  if (mine > points && points !== null) {
+    window.Motion?.fireConfetti('coin');
+    tone(990, 0.3);
+  }
   points = mine ?? 0;
 }
 
@@ -390,7 +413,7 @@ async function openOver() {
   $('#pmsg').textContent = '10 points if right, 3 if one bucket away.';
 }
 
-const chat = m => {
+const chat = (m, animate = false) => {
   const list = $('#messages');
   const first = list.firstElementChild;
   if (first && first.classList.contains('muted')) first.remove();
@@ -399,6 +422,7 @@ const chat = m => {
   list.append(li);
   while (list.children.length > 50) list.firstChild.remove();
   list.scrollTop = list.scrollHeight;
+  if (animate) window.Motion?.popIn(li);
 };
 
 function summary(m) {
@@ -462,7 +486,7 @@ async function connect() {
     } else if (m.type === 'commentary') {
       const b = balls.find(x => x.seq === m.seq);
       if (b) { b.text = m.text; scheduleDraw(false); }
-    } else if (m.type === 'chat') chat(m);
+    } else if (m.type === 'chat') chat(m, true);
     else if (m.type === 'leaderboard') board().catch(() => {});
     else if (m.type === 'summary') summary(m);
   };
@@ -499,6 +523,7 @@ async function pulse() {
     };
     return bar;
   }));
+  window.Motion?.animatePulseBars();
 }
 
 function setAuthMode(mode) {
@@ -669,7 +694,11 @@ $('#qform').onsubmit = async e => {
   sendBtn.disabled = true;
   sendBtn.textContent = 'Thinking…';
   bubble(question, true);
-  const reply = bubble('Checking the scorebook…');
+  const reply = bubble('', false);
+  const dots = el('span', '', 'typing-dots');
+  dots.setAttribute('aria-label', 'Checking the scorebook');
+  dots.append(el('i'), el('i'), el('i'));
+  reply.append(dots);
   try {
     const r = await call(api + '/ask', { question });
     reply.replaceChildren(el('div', r.answer));
@@ -691,29 +720,48 @@ $('#qform').onsubmit = async e => {
 };
 
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-function listen(done) {
+function listen(done, onErr) {
   const r = new Speech();
   r.lang = 'en-IN';
   r.onresult = e => done(e.results[0][0].transcript);
-  r.onerror = () => bubble('I could not hear you. Please type instead.');
+  r.onerror = () => (onErr ? onErr() : toast('Could not hear you. Please type instead.', 'err'));
   r.start();
 }
 
 $('#mic').hidden = $('#vfind').hidden = !Speech;
-$('#mic').onclick = () => listen(t => { spoken = true; $('#qform input').value = t; $('#qform').requestSubmit(); });
-$('#vfind').onclick = () => listen(t => { $('#find').value = t.replace(/\.$/, ''); search($('#find').value); });
+$('#mic').onclick = () => listen(
+  t => { spoken = true; $('#qform input').value = t; $('#qform').requestSubmit(); },
+  () => bubble('I could not hear you. Please type instead.'),
+);
+$('#vfind').onclick = () => listen(
+  t => { $('#find').value = t.replace(/\.$/, ''); search($('#find').value); },
+  () => toast('Could not hear you — try typing a player name.', 'err'),
+);
+
+function urlBase64ToUint8Array(base64) {
+  const pad = '='.repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
 
 $('#alerts').onclick = async e => {
   if (!need()) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
   try {
     const { key } = await call('/api/push/key');
     if (!key) throw new Error('Alerts are not set up yet');
     const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
     await call('/api/push/subscribe', sub.toJSON());
-    e.target.textContent = 'Alerts on';
+    btn.textContent = 'Alerts on';
+    toast('Wicket alerts enabled!');
   } catch (err) {
-    e.target.textContent = err.message;
+    btn.textContent = err.message;
+  } finally {
+    btn.disabled = false;
   }
 };
 
@@ -724,5 +772,5 @@ connect();
 call(api + '/summary').then(summary).catch(() => {});
 openOver().catch(() => {});
 board().catch(() => {});
-call(api + '/chat').then(r => r.messages.forEach(chat)).catch(() => {});
+call(api + '/chat').then(r => r.messages.forEach(m => chat(m, false))).catch(() => {});
 photo('Narendra Modi Stadium', $('#stage'), true);
