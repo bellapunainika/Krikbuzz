@@ -69,6 +69,8 @@ npx tsx scripts/load.ts http://localhost:3000   # 50 concurrent WebSocket client
 | `GET /api/health` | Returns `{ "status": "ok" }` |
 | `POST /api/auth/signup` | `{ email, password, name }` → `201 { token, user }` (role: `fan`) |
 | `POST /api/auth/login` | `{ email, password }` → `200 { token, user }` (`400` empty, `401` invalid, `429` after 5 wrong attempts) |
+| `POST /api/auth/forgot` | `{ email }` → generic `200` message (rate-limited, SHA-256 hashed 15-min token in `reset_tokens`; never exposes codes for `admin`) |
+| `POST /api/auth/reset` | `{ email, code, password }` → verifies single-use expiring code, updates bcrypt hash, clears login lockout |
 | `GET /api/matches` | Lists live match `demo` with teams, innings, latest `seq`, and derived score |
 | `GET /api/matches/:id/balls?since=<seq>` | `{ balls: [...] }` strictly after `seq`, ordered ascending, with commentary merged |
 | `WS /ws?matchId=<id>&since=<seq>` | Streams `{ type: "ball", seq, ... }` in order; replays missed balls before queued live ones |
@@ -131,4 +133,5 @@ We keep an honest, commit-by-commit record of how AI tools were used during deve
   - Installed `gsap` and `canvas-confetti` from npm and served their minified browser bundles from `public/vendor/` (no CDN scripts, keeping CSP `default-src 'self'` strict; `canvas-confetti` runs with `useWorker: false` so no `blob:` worker is needed).
   - Built `public/motion.js` implementing all 9 broadcast animations with GPU-only `transform`/`opacity`, interruptible master timelines, zero animation during replay/history, and live `prefers-reduced-motion` support: kinetic `FOUR!`/`SIX!` callouts + confetti, shattering SVG stumps + red flash + batter slide-out on wickets, rolling score digits, bowler-to-batter delivery ball arc, over-tracker pop-ins, FLIP leaderboard sliding + counting points, staggered Pulse bar growth, smooth panel transitions + bot typing dots + live chat pop-ins, and breathing stadium floodlight glow + fine-pointer desktop card tilt.
   - Fixed Web Push `applicationServerKey` conversion to `Uint8Array`, added `notificationclick` focus handling in `sw.js` (`v3`, caching `/motion.js` and `/vendor/*`), and routed `#vfind` voice errors to visible toast feedback.
-- **Still unverified / next steps:** End-to-end browser Web Push notification receipt on a subscribed device, live browser microphone permission capture, and 2-instance Redis pub/sub failover.
+- **Final polish (Dec 26):** Added unit tests for innings rotation, ball descriptions, REST replay ordering, and full forgot/reset password flow; added skip-to-score link, ARIA list labels, and `/` search focus shortcut; implemented secure two-step **Forgot password / Reset password** (`reset_tokens` table, SHA-256 token hashing, 15-minute expiry, single-use check, generic non-enumerating response, rate limiting, and `admin` code protection); updated `ARCHITECTURE.md`.
+- **Still unverified / next steps:** Email/SMTP delivery for production password resets (currently logged in dev; optional non-admin `DEMO_RESET_CODE=true` for demo), end-to-end browser Web Push receipt on a subscribed device, and 2-instance Redis pub/sub failover.
