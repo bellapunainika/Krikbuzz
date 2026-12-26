@@ -152,6 +152,63 @@ test('api edge cases: bad auth, 404 match, lockout, locked predictions, and mult
     for (let i = 0; i < 5; i++) assert.equal((await badLogin()).status, 401);
     assert.equal((await badLogin()).status, 429);
 
+    // Forgot & reset password flow (unknown email returns generic 200; wrong & reused codes fail)
+    const unknownForgot = await fetch(`${base}/api/auth/forgot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'nobody@test.co' }),
+    });
+    assert.equal(unknownForgot.status, 200);
+    assert.equal(((await unknownForgot.json()) as any).demoCode, undefined);
+
+    const resetUserEmail = 'reset@test.co';
+    await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, password: 'oldpassword', name: 'Resetter' }),
+    });
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    const forgotRes = await (await fetch(`${base}/api/auth/forgot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail }),
+    })).json() as any;
+    process.env.NODE_ENV = prevEnv;
+    assert.ok(forgotRes.demoCode, 'non-production forgot should return demoCode for fan');
+
+    const badReset = await fetch(`${base}/api/auth/reset`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, code: 'WRONGCOD', password: 'newpassword1' }),
+    });
+    assert.equal(badReset.status, 400);
+
+    const okReset = await fetch(`${base}/api/auth/reset`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, code: forgotRes.demoCode, password: 'newpassword1' }),
+    });
+    assert.equal(okReset.status, 200);
+
+    // Token is single-use
+    const reuseReset = await fetch(`${base}/api/auth/reset`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, code: forgotRes.demoCode, password: 'anotherpass1' }),
+    });
+    assert.equal(reuseReset.status, 400);
+
+    // Old password fails, new password succeeds
+    assert.equal((await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, password: 'oldpassword' }),
+    })).status, 401);
+    assert.equal((await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: resetUserEmail, password: 'newpassword1' }),
+    })).status, 200);
+
     // Sign up and reject predicting an already-completed or invalid future over
     const su = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
