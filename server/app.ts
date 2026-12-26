@@ -150,7 +150,10 @@ export async function start(port: number, interval = 2500) {
   const sendResetEmail = async (to: string, code: string) => {
     const apiKey = process.env.BREVO_API_KEY;
     const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.ADMIN_EMAIL;
-    if (!apiKey || !senderEmail) return false;
+    if (!apiKey || !senderEmail) {
+      console.warn('[auth] Brevo not configured:', { hasKey: Boolean(apiKey), hasSender: Boolean(senderEmail) });
+      return false;
+    }
     try {
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
@@ -174,9 +177,11 @@ export async function start(port: number, interval = 2500) {
         }),
       });
       if (!r.ok) {
-        console.error('[auth] Brevo email failed with status:', r.status);
+        const body = await r.text().catch(() => '');
+        console.error('[auth] Brevo email failed:', r.status, body.slice(0, 300));
         return false;
       }
+      console.log('[auth] Brevo reset email accepted:', r.status);
       return true;
     } catch (err: any) {
       console.error('[auth] Brevo email error:', err?.message ?? err);
