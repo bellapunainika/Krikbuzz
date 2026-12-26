@@ -375,6 +375,13 @@ $('#find').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; sea
 document.addEventListener('click', e => {
   if (!e.target.closest('.search')) $('#results').replaceChildren();
 });
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || $('#login').open) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
+  e.preventDefault();
+  $('#find').focus();
+});
 
 async function board() {
   const prev = window.Motion?.captureLeaders();

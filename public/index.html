@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <a class="skip-link" href="#board">Skip to live score</a>
   <header class="glass">
     <a class="brand" href="#top" aria-label="Krikbuzz Live home">
       <span class="brand-mark" aria-hidden="true"></span>
@@ -154,7 +155,7 @@
           <button id="alerts" type="button" class="mini-btn">Wicket alerts</button>
         </div>
         <div id="summary" class="notice" hidden></div>
-        <ul id="balls"><li class="muted">No balls yet.</li></ul>
+        <ul id="balls" aria-label="Ball by ball commentary"><li class="muted">No balls yet.</li></ul>
       </section>
 
       <section id="predict" hidden>
@@ -169,7 +170,7 @@
         </div>
         <p id="pmsg" class="info-line" role="status">10 points if right, 3 if one bucket away.</p>
         <h3 class="subhead">Leaderboard</h3>
-        <ol id="leaders"><li class="muted">Loading leaderboard…</li></ol>
+        <ol id="leaders" aria-label="Prediction leaderboard"><li class="muted">Loading leaderboard…</li></ol>
       </section>
 
       <section id="bot" hidden>
@@ -197,7 +198,7 @@
           <h2>Fan chat</h2>
           <span class="pill-tag emerald">Moderated</span>
         </div>
-        <ul id="messages" aria-live="polite"><li class="muted">Say hello to fellow fans.</li></ul>
+        <ul id="messages" aria-label="Fan chat messages" aria-live="polite"><li class="muted">Say hello to fellow fans.</li></ul>
         <div class="row emoji-row" aria-label="Quick reactions">
           <button type="button" class="emoji" aria-label="Applaud">👏</button>
           <button type="button" class="emoji" aria-label="Fire">🔥</button>
@@ -232,7 +233,7 @@
           <h2>Match history</h2>
           <span class="pill-tag">Recent</span>
         </div>
-        <ul id="games"><li class="muted">Loading recent matches…</li></ul>
+        <ul id="games" aria-label="Recent simulated matches"><li class="muted">Loading recent matches…</li></ul>
       </section>
     </aside>
   </div>
