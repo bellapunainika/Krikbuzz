@@ -535,17 +535,44 @@ async function pulse() {
 
 function setAuthMode(mode) {
   authMode = mode;
+  const isLogin = mode === 'login';
   const isSignup = mode === 'signup';
-  $('#tab-login').classList.toggle('on', !isSignup);
+  const isForgot = mode === 'forgot';
+  const isReset = mode === 'reset';
+  const authTabs = document.querySelector('.auth-tabs');
+  if (authTabs) authTabs.hidden = isForgot || isReset;
+  $('#tab-login').classList.toggle('on', isLogin);
   $('#tab-signup').classList.toggle('on', isSignup);
-  $('#tab-login').setAttribute('aria-selected', String(!isSignup));
+  $('#tab-login').setAttribute('aria-selected', String(isLogin));
   $('#tab-signup').setAttribute('aria-selected', String(isSignup));
   $('#name-field').hidden = !isSignup;
   $('#name-input').required = isSignup;
-  $('#auth-sub').textContent = isSignup
-    ? 'Create a free fan account to appear on the leaderboard and join chat.'
-    : 'Log in to predict overs, chat, and ask the Match bot.';
-  $('#lsubmit').textContent = isSignup ? 'Create account' : 'Log in';
+  $('#code-field').hidden = !isReset;
+  $('#code-input').required = isReset;
+  $('#pass-field').hidden = isForgot;
+  $('#pass-input').required = !isForgot;
+  $('#pass-label').textContent = isReset ? 'New password' : 'Password';
+  $('#pass-input').autocomplete = isReset || isSignup ? 'new-password' : 'current-password';
+  $('#forgot-link').hidden = !isLogin;
+  $('#back-login').hidden = !(isForgot || isReset);
+  if (!isReset) { $('#reset-note').hidden = true; $('#reset-note').textContent = ''; }
+  if (isLogin) {
+    $('#login-title').textContent = 'Join the match';
+    $('#auth-sub').textContent = 'Log in to predict overs, chat, and ask the Match bot.';
+    $('#lsubmit').textContent = 'Log in';
+  } else if (isSignup) {
+    $('#login-title').textContent = 'Join the match';
+    $('#auth-sub').textContent = 'Create a free fan account to appear on the leaderboard and join chat.';
+    $('#lsubmit').textContent = 'Create account';
+  } else if (isForgot) {
+    $('#login-title').textContent = 'Forgot password';
+    $('#auth-sub').textContent = 'Enter your registered email to generate a 15-minute reset code.';
+    $('#lsubmit').textContent = 'Send reset code';
+  } else {
+    $('#login-title').textContent = 'Set a new password';
+    $('#auth-sub').textContent = 'Enter your reset code and choose a new 6+ character password.';
+    $('#lsubmit').textContent = 'Update password';
+  }
   $('#lerr').textContent = '';
 }
 
@@ -609,6 +636,8 @@ $('#account').onclick = () => {
 
 $('#tab-login').onclick = () => setAuthMode('login');
 $('#tab-signup').onclick = () => setAuthMode('signup');
+$('#forgot-link').onclick = () => setAuthMode('forgot');
+$('#back-login').onclick = () => setAuthMode('login');
 $('#close').onclick = () => { $('#lerr').textContent = ''; $('#login').close(); };
 $('#login').addEventListener('close', () => { $('#lerr').textContent = ''; });
 $('#login').addEventListener('click', e => { if (e.target === $('#login')) $('#login').close(); });
@@ -617,23 +646,51 @@ $('#lform').onsubmit = async e => {
   e.preventDefault();
   $('#lerr').textContent = '';
   const submitBtn = $('#lsubmit');
+  const prevLabel = submitBtn.textContent;
+  const mode = authMode;
   submitBtn.disabled = true;
-  submitBtn.textContent = authMode === 'signup' ? 'Creating account…' : 'Logging in…';
+  submitBtn.textContent = mode === 'signup' ? 'Creating account…'
+    : mode === 'forgot' ? 'Sending code…'
+    : mode === 'reset' ? 'Updating…'
+    : 'Logging in…';
   try {
     const payload = Object.fromEntries(new FormData(e.target));
-    if (authMode === 'login') delete payload.name;
-    session = await call('/api/auth/' + authMode, payload);
+    if (mode === 'forgot') {
+      const r = await call('/api/auth/forgot', { email: payload.email });
+      setAuthMode('reset');
+      $('#email-input').value = payload.email;
+      $('#reset-note').hidden = false;
+      $('#reset-note').textContent = r.demoCode
+        ? `Demo reset code: ${r.demoCode} (expires in 15 min)`
+        : r.message;
+      if (r.demoCode) $('#code-input').value = r.demoCode;
+      $('#code-input').focus();
+      return;
+    }
+    if (mode === 'reset') {
+      await call('/api/auth/reset', { email: payload.email, code: payload.code, password: payload.password });
+      const savedEmail = payload.email;
+      e.target.reset();
+      setAuthMode('login');
+      $('#email-input').value = savedEmail;
+      $('#pass-input').focus();
+      toast('Password updated! Log in with your new password.');
+      return;
+    }
+    if (mode === 'login') { delete payload.name; delete payload.code; }
+    if (mode === 'signup') delete payload.code;
+    session = await call('/api/auth/' + mode, payload);
     localStorage.setItem('session', JSON.stringify(session));
     e.target.reset();
     $('#login').close();
     account();
     board().catch(() => {});
-    toast(authMode === 'signup' ? `Welcome, ${session.user.name}!` : `Signed in as ${session.user.name}.`);
+    toast(mode === 'signup' ? `Welcome, ${session.user.name}!` : `Signed in as ${session.user.name}.`);
   } catch (err) {
     $('#lerr').textContent = err.message;
   } finally {
     submitBtn.disabled = false;
-    submitBtn.textContent = authMode === 'signup' ? 'Create account' : 'Log in';
+    if (authMode === mode) submitBtn.textContent = prevLabel;
   }
 };
 

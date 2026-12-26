@@ -1609,6 +1609,36 @@ dialog::backdrop {
   margin-top: 14px;
 }
 
+.auth-links {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 2px;
+}
+
+.link-btn {
+  min-height: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.link-btn:hover {
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  transform: none;
+}
+
+#reset-note {
+  margin: 8px 0 4px;
+  font-size: 0.8rem;
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fef08a;
+}
+
 .auth-tabs {
   padding: 4px;
   border-radius: 999px;
