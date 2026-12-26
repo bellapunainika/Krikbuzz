@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
-import { summarize, type Ball } from '../server/cricket';
-import { ask, grounded, pulse } from '../server/features';
+import { nextBall, summarize, type Ball } from '../server/cricket';
+import { ask, describe, grounded, pulse } from '../server/features';
 
 const ball = (overrides: Partial<Ball> & { seq: number }): Ball => ({
   type: 'ball',
@@ -93,6 +93,34 @@ test('ask answers grounded intents with exact stats and evidence seqs', async ()
   }
 });
 
+test('nextBall advances innings after 10 wickets and loops to next game', () => {
+  const tenWickets: Ball[] = Array.from({ length: 10 }, (_, i) =>
+    ball({ seq: i + 1, game: 1, innings: 1, over: 1 + Math.floor(i / 6), ball: (i % 6) + 1, wicket: 'bowled' }));
+  const inn2 = nextBall(tenWickets, 11, () => 0.5);
+  assert.equal(inn2.game, 1);
+  assert.equal(inn2.innings, 2);
+  assert.equal(inn2.over, 1);
+  assert.equal(inn2.team, 'Australia');
+
+  const inn2Done: Ball[] = [
+    ...tenWickets,
+    ...Array.from({ length: 10 }, (_, i) =>
+      ball({ seq: 11 + i, game: 1, innings: 2, team: 'Australia', over: 1 + Math.floor(i / 6), ball: (i % 6) + 1, wicket: 'caught' })),
+  ];
+  const nextGame = nextBall(inn2Done, 21, () => 0.5);
+  assert.equal(nextGame.game, 2);
+  assert.equal(nextGame.innings, 1);
+  assert.equal(nextGame.team, 'India');
+});
+
+test('describe produces concise factual text for every ball outcome', () => {
+  assert.match(describe(ball({ seq: 1, runs: 4 })), /FOUR!$/);
+  assert.match(describe(ball({ seq: 2, runs: 6 })), /SIX!$/);
+  assert.match(describe(ball({ seq: 3, wicket: 'lbw' })), /OUT, lbw!$/);
+  assert.match(describe(ball({ seq: 4, extra: 'wide' })), /wide$/);
+  assert.match(describe(ball({ seq: 5, runs: 2 })), /2 run\(s\)$/);
+});
+
 test('api edge cases: bad auth, 404 match, lockout, locked predictions, and multi-client fan-out', async () => {
   process.env.DATA_DIR = 'memory://';
   delete process.env.LLM_API_KEY;
@@ -137,6 +165,15 @@ test('api edge cases: bad auth, 404 match, lockout, locked predictions, and mult
       body: JSON.stringify({ innings: 1, over: 19, bucket: '6-10' }),
     });
     assert.equal(locked.status, 409);
+
+    // REST replay returns strictly increasing seq values after cursor
+    const replay = await (await fetch(`${base}/api/matches/demo/balls?since=1`)).json() as { balls: Ball[] };
+    assert.ok(replay.balls.length >= 2);
+    replay.balls.forEach((b, idx) => {
+      assert.equal(b.type, 'ball');
+      assert.ok(b.seq > 1);
+      if (idx > 0) assert.ok(b.seq > replay.balls[idx - 1].seq);
+    });
 
     // Multi-client WebSocket fan-out receives identical ordered live seqs
     const sockets = Array.from({ length: 5 }, () => new WebSocket('ws://localhost:3457/ws?matchId=demo&since=999999'));
