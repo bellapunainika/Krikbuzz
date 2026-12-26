@@ -147,6 +147,42 @@ export async function start(port: number, interval = 2500) {
   });
 
   const hashToken = (code: string) => createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
+  const sendResetEmail = async (to: string, code: string) => {
+    const apiKey = process.env.BREVO_API_KEY;
+    const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.ADMIN_EMAIL;
+    if (!apiKey || !senderEmail) return false;
+    try {
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          'api-key': apiKey,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: 'Krikbuzz Live', email: senderEmail },
+          to: [{ email: to }],
+          subject: 'Your Krikbuzz Live password reset code',
+          textContent: `Your Krikbuzz Live password reset code is: ${code}\n\nThis code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
+          htmlContent: `<div style="font-family:Segoe UI,system-ui,sans-serif;background:#060d18;color:#f1f5f9;padding:24px;border-radius:16px;max-width:440px">
+            <h2 style="margin:0 0 8px;color:#38bdf8">Krikbuzz Live</h2>
+            <p style="margin:0 0 14px;color:#cbd5e1">Use this one-time code to reset your password (expires in 15 minutes):</p>
+            <div style="font-size:28px;font-weight:800;letter-spacing:4px;color:#fde047;background:#0c1a2e;border:1px solid #38bdf844;border-radius:12px;padding:12px 18px;text-align:center">${code}</div>
+            <p style="margin:14px 0 0;font-size:12px;color:#94a3b8">If you did not request this, you can safely ignore this email.</p>
+          </div>`,
+        }),
+      });
+      if (!r.ok) {
+        console.error('[auth] Brevo email failed with status:', r.status);
+        return false;
+      }
+      return true;
+    } catch (err: any) {
+      console.error('[auth] Brevo email error:', err?.message ?? err);
+      return false;
+    }
+  };
   const forgotHits = new Map<string, { n: number; until: number }>();
   app.post('/api/auth/forgot', async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -158,7 +194,7 @@ export async function start(port: number, interval = 2500) {
     forgotHits.set(fkey, { n: f && f.until > Date.now() ? f.n + 1 : 1, until: Date.now() + 900_000 });
 
     // Always return the same generic message to prevent email enumeration.
-    const generic = { ok: true, message: 'If an account exists for that email, a reset code has been generated.' };
+    const generic = { ok: true, message: 'If an account exists for that email, a reset code has been sent.' };
     const [u] = await query('SELECT id, email, role FROM users WHERE email=$1', [email]);
     if (!u) return void res.json(generic);
 
@@ -167,6 +203,9 @@ export async function start(port: number, interval = 2500) {
     await query('DELETE FROM reset_tokens WHERE user_id=$1 AND used=FALSE', [u.id]);
     await query('INSERT INTO reset_tokens(token_hash,user_id,expires_at) VALUES($1,$2,$3)',
       [tokenHash, u.id, Date.now() + 900_000]);
+
+    const emailed = await sendResetEmail(u.email, code);
+    if (emailed) return void res.json(generic);
 
     const allowDevCode = u.role !== 'admin'
       && (process.env.NODE_ENV !== 'production' || process.env.DEMO_RESET_CODE === 'true');
