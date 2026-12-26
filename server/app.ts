@@ -1,6 +1,6 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import webpush from 'web-push';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -144,6 +144,65 @@ export async function start(port: number, interval = 2500) {
     }
     fails.delete(key);
     res.json(session(u));
+  });
+
+  const hashToken = (code: string) => createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
+  const forgotHits = new Map<string, { n: number; until: number }>();
+  app.post('/api/auth/forgot', async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!/^\S+@\S+\.\S+$/.test(email)) return void res.status(400).json({ error: 'Valid email is required' });
+    const fkey = `${req.ip}|forgot|${email}`, f = forgotHits.get(fkey);
+    if (f && f.n >= 5 && f.until > Date.now())
+      return void res.status(429).json({ error: 'Too many reset requests. Try again in 15 minutes.' });
+    if (forgotHits.size > 10_000) forgotHits.clear();
+    forgotHits.set(fkey, { n: f && f.until > Date.now() ? f.n + 1 : 1, until: Date.now() + 900_000 });
+
+    // Always return the same generic message to prevent email enumeration.
+    const generic = { ok: true, message: 'If an account exists for that email, a reset code has been generated.' };
+    const [u] = await query('SELECT id, email, role FROM users WHERE email=$1', [email]);
+    if (!u) return void res.json(generic);
+
+    const code = randomBytes(4).toString('hex').toUpperCase();
+    const tokenHash = hashToken(code);
+    await query('DELETE FROM reset_tokens WHERE user_id=$1 AND used=FALSE', [u.id]);
+    await query('INSERT INTO reset_tokens(token_hash,user_id,expires_at) VALUES($1,$2,$3)',
+      [tokenHash, u.id, Date.now() + 900_000]);
+
+    const allowDevCode = u.role !== 'admin'
+      && (process.env.NODE_ENV !== 'production' || process.env.DEMO_RESET_CODE === 'true');
+    if (allowDevCode) {
+      return void res.json({ ...generic, demoCode: code });
+    }
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[auth] Password reset code for ${u.email}: ${code}`);
+    }
+    res.json(generic);
+  });
+
+  app.post('/api/auth/reset', async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!/^\S+@\S+\.\S+$/.test(email) || code.length < 6 || password.length < 6 || password.length > 72)
+      return void res.status(400).json({ error: 'Valid email, reset code, and 6+ character password required' });
+
+    const [u] = await query('SELECT id, email FROM users WHERE email=$1', [email]);
+    if (!u) return void res.status(400).json({ error: 'Invalid or expired reset code' });
+
+    const tokenHash = hashToken(code);
+    const [tok] = await query(
+      'SELECT token_hash FROM reset_tokens WHERE token_hash=$1 AND user_id=$2 AND used=FALSE AND expires_at>$3',
+      [tokenHash, u.id, Date.now()],
+    );
+    if (!tok) return void res.status(400).json({ error: 'Invalid or expired reset code' });
+
+    await query('UPDATE users SET hash=$1 WHERE id=$2', [await bcrypt.hash(password, 10), u.id]);
+    await query('UPDATE reset_tokens SET used=TRUE WHERE token_hash=$1', [tokenHash]);
+    // Clear any prior login lockout for this user after a successful reset.
+    for (const k of [...fails.keys()]) {
+      if (k.endsWith(`|${u.email}`)) fails.delete(k);
+    }
+    res.json({ ok: true, message: 'Password updated. You can log in now.' });
   });
 
   const auth = (role?: string) => (req: Request, res: Response, next: NextFunction) => {

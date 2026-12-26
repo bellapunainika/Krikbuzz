@@ -17,4 +17,7 @@ export async function migrate() {
     "over" INT, bucket INT NOT NULL, points INT, PRIMARY KEY(user_id, game, innings, "over"))`);
   await query('CREATE TABLE IF NOT EXISTS chat(id SERIAL PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL)');
   await query('CREATE TABLE IF NOT EXISTS pushes(endpoint TEXT PRIMARY KEY, data JSONB NOT NULL)');
+  await query(`CREATE TABLE IF NOT EXISTS reset_tokens(token_hash TEXT PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at BIGINT NOT NULL, used BOOLEAN NOT NULL DEFAULT FALSE)`);
 }
